@@ -86,19 +86,29 @@ export async function getStoredUserById(userId: string): Promise<StoredAppUser |
 }
 
 export async function listStoredUsers(pageSize = 100): Promise<StoredAppUser[]> {
+  const safeLimit = Math.min(Math.max(1, Math.floor(pageSize)), 100);
   const res = await fetch(
-    `${BASE_URL}/users?pageSize=${pageSize}&key=${encodeURIComponent(API_KEY)}`,
+    `${BASE_URL}:runQuery?key=${encodeURIComponent(API_KEY)}`,
     {
-      method: 'GET',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       cache: 'no-store',
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'users' }],
+          limit: safeLimit,
+        },
+      }),
     }
   );
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`Firestore list failed (${res.status}): ${errText}`);
   }
-  const data = (await res.json()) as { documents?: FirestoreDocument[] };
-  return (data.documents || []).map(docToUser);
+  const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
+  return rows
+    .filter((row): row is { document: FirestoreDocument } => Boolean(row.document))
+    .map((row) => docToUser(row.document));
 }
 
 export async function createStoredUser(user: Omit<StoredAppUser, 'createdAt' | 'updatedAt'>): Promise<StoredAppUser> {
