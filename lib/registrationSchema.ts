@@ -1,0 +1,371 @@
+import type { Timestamp } from 'firebase/firestore';
+import { isValidRajasthanDistrict } from '@/lib/rajasthanDistricts';
+
+export type TaxMode = 'intra' | 'inter' | 'manual';
+export type RegistrationStatus = 'submitted' | 'verified' | 'archived';
+
+/**
+ * Validation constraints synchronized verbatim with firebase-blueprint.json and firestore.rules
+ */
+export const FIELD_CONSTRAINTS = {
+  district: {
+    minLength: 2,
+    maxLength: 100,
+    pattern: /^[a-zA-Z0-9\s\-.,/&()]+$/,
+  },
+  branchCode: {
+    minLength: 1,
+    maxLength: 32,
+    pattern: /^[a-zA-Z0-9\-/]+$/,
+  },
+  branchName: {
+    minLength: 2,
+    maxLength: 150,
+  },
+  billNo: {
+    minLength: 1,
+    maxLength: 64,
+    pattern: /^[a-zA-Z0-9\-/]+$/,
+  },
+  date: {
+    length: 10,
+    pattern: /^\d{4}-\d{2}-\d{2}$/,
+  },
+  work: {
+    minLength: 3,
+    maxLength: 500,
+  },
+  maxAmount: 10000000000,
+  maxTotal: 40000000000,
+} as const;
+
+export const GST_RATE_PRESETS = [0, 5, 12, 18, 28] as const;
+
+export const WORK_OPTIONS = ['ALARM', 'CCTV', 'FIRE EXIT', 'OTHER'] as const;
+export type WorkOption = (typeof WORK_OPTIONS)[number];
+
+export interface RegistrationFormState {
+  district: string;
+  branchCode: string;
+  branchName: string;
+  billNo: string;
+  invoiceDate: string;
+  challanDate: string;
+  work: string;
+  taxMode: TaxMode;
+  gstRate: string;
+  taxableValue: string;
+  cgst: string;
+  sgst: string;
+  igst: string;
+}
+
+export interface RegistrationRecord {
+  id: string;
+  sn?: string;
+  district: string;
+  branchCode: string;
+  branchName: string;
+  billNo: string;
+  invoiceDate: string;
+  challanDate: string;
+  work: string;
+  taxMode: TaxMode;
+  gstRate: number;
+  taxableValue: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  totalValue: number;
+  submittedByUsername: string;
+  submittedByName: string;
+  status: RegistrationStatus;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface AppUserProfile {
+  id: string;
+  username: string;
+  displayName: string;
+  district: string;
+  branchCode: string;
+  active?: boolean;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export type ValidationErrors = Partial<Record<keyof RegistrationFormState | 'totalValue', string>>;
+
+export function roundCurrency(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function parseNonNegativeNumber(raw: string): number {
+  if (raw.trim() === '') return NaN;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return NaN;
+  return parsed;
+}
+
+export interface TaxCalculationResult {
+  taxableValue: number;
+  gstRate: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  totalValue: number;
+}
+
+export function calculateTaxBreakdown(state: RegistrationFormState): TaxCalculationResult {
+  const rawTaxable = parseNonNegativeNumber(state.taxableValue);
+  const taxableValue = Number.isFinite(rawTaxable) && rawTaxable >= 0 ? roundCurrency(rawTaxable) : 0;
+
+  const rawRate = parseNonNegativeNumber(state.gstRate);
+  const gstRate = Number.isFinite(rawRate) && rawRate >= 0 && rawRate <= 100 ? roundCurrency(rawRate) : 0;
+
+  let cgst = 0;
+  let sgst = 0;
+  let igst = 0;
+
+  if (state.taxMode === 'intra') {
+    const halfRate = gstRate / 2;
+    cgst = roundCurrency((taxableValue * halfRate) / 100);
+    sgst = roundCurrency((taxableValue * halfRate) / 100);
+    igst = 0;
+  } else if (state.taxMode === 'inter') {
+    cgst = 0;
+    sgst = 0;
+    igst = roundCurrency((taxableValue * gstRate) / 100);
+  } else {
+    const rawCgst = parseNonNegativeNumber(state.cgst);
+    const rawSgst = parseNonNegativeNumber(state.sgst);
+    const rawIgst = parseNonNegativeNumber(state.igst);
+    cgst = Number.isFinite(rawCgst) && rawCgst >= 0 ? roundCurrency(rawCgst) : 0;
+    sgst = Number.isFinite(rawSgst) && rawSgst >= 0 ? roundCurrency(rawSgst) : 0;
+    igst = Number.isFinite(rawIgst) && rawIgst >= 0 ? roundCurrency(rawIgst) : 0;
+  }
+
+  const totalValue = roundCurrency(taxableValue + cgst + sgst + igst);
+
+  return {
+    taxableValue,
+    gstRate,
+    cgst,
+    sgst,
+    igst,
+    totalValue,
+  };
+}
+
+function isValidCalendarDate(dateStr: string): boolean {
+  if (!FIELD_CONSTRAINTS.date.pattern.test(dateStr)) return false;
+  const [yStr, mStr, dStr] = dateStr.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+export function validateRegistrationForm(state: RegistrationFormState): ValidationErrors {
+  const errors: ValidationErrors = {};
+
+  const district = state.district.trim();
+  if (!district) {
+    errors.district = 'District is required.';
+  } else if (!isValidRajasthanDistrict(district)) {
+    errors.district = 'Please select a valid district of Rajasthan from the list.';
+  }
+
+  const branchCode = state.branchCode.trim();
+  if (!branchCode) {
+    errors.branchCode = 'Branch code is required.';
+  } else if (branchCode.length > FIELD_CONSTRAINTS.branchCode.maxLength) {
+    errors.branchCode = `Branch code must be at most ${FIELD_CONSTRAINTS.branchCode.maxLength} characters.`;
+  } else if (!FIELD_CONSTRAINTS.branchCode.pattern.test(branchCode)) {
+    errors.branchCode = 'Use only letters, numbers, hyphens (-), or slashes (/).';
+  }
+
+  const branchName = state.branchName.trim();
+  if (!branchName) {
+    errors.branchName = 'Branch name is required.';
+  } else if (branchName.length < FIELD_CONSTRAINTS.branchName.minLength) {
+    errors.branchName = `Branch name must be at least ${FIELD_CONSTRAINTS.branchName.minLength} characters.`;
+  } else if (branchName.length > FIELD_CONSTRAINTS.branchName.maxLength) {
+    errors.branchName = `Branch name must be at most ${FIELD_CONSTRAINTS.branchName.maxLength} characters.`;
+  }
+
+  const billNo = state.billNo.trim();
+  if (!billNo) {
+    errors.billNo = 'Bill number is required.';
+  } else if (billNo.length > FIELD_CONSTRAINTS.billNo.maxLength) {
+    errors.billNo = `Bill number must be at most ${FIELD_CONSTRAINTS.billNo.maxLength} characters.`;
+  } else if (!FIELD_CONSTRAINTS.billNo.pattern.test(billNo)) {
+    errors.billNo = 'Use only letters, numbers, hyphens (-), or slashes (/).';
+  }
+
+  if (!state.invoiceDate.trim()) {
+    errors.invoiceDate = 'Invoice date is required.';
+  } else if (!isValidCalendarDate(state.invoiceDate.trim())) {
+    errors.invoiceDate = 'Enter a valid invoice date (YYYY-MM-DD).';
+  }
+
+  if (!state.challanDate.trim()) {
+    errors.challanDate = 'Challan date is required.';
+  } else if (!isValidCalendarDate(state.challanDate.trim())) {
+    errors.challanDate = 'Enter a valid challan date (YYYY-MM-DD).';
+  }
+
+  const work = state.work.trim();
+  if (!work) {
+    errors.work = 'Please select a work category.';
+  } else if (work.length < FIELD_CONSTRAINTS.work.minLength) {
+    errors.work = `Work description must be at least ${FIELD_CONSTRAINTS.work.minLength} characters.`;
+  } else if (work.length > FIELD_CONSTRAINTS.work.maxLength) {
+    errors.work = `Work description must be at most ${FIELD_CONSTRAINTS.work.maxLength} characters.`;
+  }
+
+  const taxable = parseNonNegativeNumber(state.taxableValue);
+  if (state.taxableValue.trim() === '') {
+    errors.taxableValue = 'Taxable value is required.';
+  } else if (!Number.isFinite(taxable) || taxable < 0) {
+    errors.taxableValue = 'Enter a valid non-negative taxable value.';
+  } else if (taxable > FIELD_CONSTRAINTS.maxAmount) {
+    errors.taxableValue = 'Taxable value exceeds maximum allowed limit.';
+  }
+
+  const rate = parseNonNegativeNumber(state.gstRate);
+  if (state.taxMode !== 'manual') {
+    if (state.gstRate.trim() === '' || !Number.isFinite(rate) || rate < 0 || rate > 100) {
+      errors.gstRate = 'GST rate must be between 0% and 100%.';
+    }
+  }
+
+  if (state.taxMode === 'manual') {
+    const cgst = parseNonNegativeNumber(state.cgst);
+    const sgst = parseNonNegativeNumber(state.sgst);
+    const igst = parseNonNegativeNumber(state.igst);
+
+    if (state.cgst.trim() === '' || !Number.isFinite(cgst) || cgst < 0 || cgst > FIELD_CONSTRAINTS.maxAmount) {
+      errors.cgst = 'Enter a valid non-negative CGST amount.';
+    }
+    if (state.sgst.trim() === '' || !Number.isFinite(sgst) || sgst < 0 || sgst > FIELD_CONSTRAINTS.maxAmount) {
+      errors.sgst = 'Enter a valid non-negative SGST amount.';
+    }
+    if (state.igst.trim() === '' || !Number.isFinite(igst) || igst < 0 || igst > FIELD_CONSTRAINTS.maxAmount) {
+      errors.igst = 'Enter a valid non-negative IGST amount.';
+    }
+  }
+
+  const calc = calculateTaxBreakdown(state);
+  if (calc.totalValue > FIELD_CONSTRAINTS.maxTotal) {
+    errors.totalValue = 'Total value exceeds maximum allowed limit.';
+  }
+
+  return errors;
+}
+
+export function formatCurrency(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(safe);
+}
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value ?? '');
+  const formulaSafe = /^[=+\-@]/.test(str) ? `'${str}` : str;
+  if (/[",\n\r]/.test(formulaSafe)) {
+    return `"${formulaSafe.replace(/"/g, '""')}"`;
+  }
+  return formulaSafe;
+}
+
+export function exportRegistrationsToCsv(records: RegistrationRecord[], filenamePrefix = 'billreg-registrations'): void {
+  const headers = [
+    '#',
+    'DISTRICT',
+    'BRANCH CODE',
+    'BRANCH NAME',
+    'BILL NO.',
+    'INVOICE DATE',
+    'CHALLAN DATE',
+    'WORK',
+    'TAX MODE',
+    'GST RATE (%)',
+    'TAXABLE VALUE',
+    'CGST',
+    'SGST',
+    'IGST',
+    'TOTAL VALUE',
+    'STATUS',
+    'SUBMITTED BY',
+  ];
+
+  const rows = records.map((r, index) => [
+    String(index + 1),
+    r.district,
+    r.branchCode,
+    r.branchName,
+    r.billNo,
+    r.invoiceDate,
+    r.challanDate,
+    r.work,
+    r.taxMode.toUpperCase(),
+    r.gstRate.toFixed(2),
+    r.taxableValue.toFixed(2),
+    r.cgst.toFixed(2),
+    r.sgst.toFixed(2),
+    r.igst.toFixed(2),
+    r.totalValue.toFixed(2),
+    r.status.toUpperCase(),
+    r.submittedByUsername || 'guest',
+  ]);
+
+  const csvContent = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
+  ].join('\r\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const today = new Date().toISOString().slice(0, 10);
+  link.href = url;
+  link.download = `${filenamePrefix}-${today}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function createInitialFormState(defaults?: {
+  district?: string;
+  branchCode?: string;
+}): RegistrationFormState {
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    district: defaults?.district ?? '',
+    branchCode: defaults?.branchCode ?? '',
+    branchName: '',
+    billNo: '',
+    invoiceDate: today,
+    challanDate: today,
+    work: '',
+    taxMode: 'intra',
+    gstRate: '18',
+    taxableValue: '',
+    cgst: '0.00',
+    sgst: '0.00',
+    igst: '0.00',
+  };
+}

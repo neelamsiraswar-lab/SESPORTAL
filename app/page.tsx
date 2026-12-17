@@ -1,0 +1,70 @@
+'use client';
+
+import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { TopBar, type ActiveTab } from '@/components/TopBar';
+import { useAdminAuth } from '@/components/AdminAuthProvider';
+import { LoginPortal } from '@/components/LoginPortal';
+import { RegistrationForm } from '@/components/RegistrationForm';
+import { UserDashboard } from '@/components/UserDashboard';
+import { AdminDashboard } from '@/components/AdminDashboard';
+
+export default function HomePage() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('login');
+  const { isAuthenticated, isUserAuthenticated } = useAdminAuth();
+
+  const isSignedIn = isUserAuthenticated || isAuthenticated;
+  const effectiveTab: ActiveTab =
+    !isSignedIn && activeTab === 'register' ? 'login' : activeTab;
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50">
+      <TopBar activeTab={effectiveTab} onTabChange={setActiveTab} />
+
+      <main className="flex-1">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={effectiveTab}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {effectiveTab === 'login' && (
+              <LoginPortal
+                onUserSignedIn={() => setActiveTab('user')}
+                onAdminSignedIn={() => setActiveTab('admin')}
+                onOpenRegister={() => setActiveTab('register')}
+                onOpenUserDashboard={() => setActiveTab('user')}
+                onOpenAdminDashboard={() => setActiveTab('admin')}
+              />
+            )}
+            {effectiveTab === 'register' && isSignedIn && (
+              <RegistrationForm
+                onOpenUserDashboard={() => setActiveTab('user')}
+                onOpenAdmin={() => setActiveTab('admin')}
+              />
+            )}
+            {effectiveTab === 'user' && (
+              <UserDashboard
+                onNavigateRegister={() => setActiveTab('register')}
+              />
+            )}
+            {effectiveTab === 'admin' && (
+              <AdminDashboard
+                onNavigateRegister={() => setActiveTab('register')}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </main>
+
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+          <span>SES Portal · Rajasthan Branch Billing &amp; GST Invoice Ledger</span>
+          <span>Automatic CGST, SGST & IGST calculation with Firestore persistence</span>
+        </div>
+      </footer>
+    </div>
+  );
+}

@@ -1,0 +1,297 @@
+{
+  "entities": {
+    "Registration": {
+      "title": "Registration",
+      "description": "Branch work bill registration entry with automatic GST and total value calculations.",
+      "type": "object",
+      "properties": {
+        "district": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9\\s\\-.,/&()]+$",
+          "description": "District of Rajasthan."
+        },
+        "branchCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9\\-/]+$",
+          "description": "Branch identifier code."
+        },
+        "branchName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150,
+          "description": "Official branch name."
+        },
+        "billNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9\\-/]+$",
+          "description": "Bill or invoice reference number."
+        },
+        "invoiceDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Invoice date in YYYY-MM-DD format."
+        },
+        "challanDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Challan date in YYYY-MM-DD format."
+        },
+        "work": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 500,
+          "description": "Description of the work or service billed."
+        },
+        "taxMode": {
+          "type": "string",
+          "enum": ["intra", "inter", "manual"],
+          "description": "GST calculation mode: intra (CGST+SGST), inter (IGST), or manual."
+        },
+        "gstRate": {
+          "type": "number",
+          "description": "Applied GST percentage rate (0 to 100)."
+        },
+        "taxableValue": {
+          "type": "number",
+          "description": "Base taxable amount before GST."
+        },
+        "cgst": {
+          "type": "number",
+          "description": "Central GST amount."
+        },
+        "sgst": {
+          "type": "number",
+          "description": "State GST amount."
+        },
+        "igst": {
+          "type": "number",
+          "description": "Integrated GST amount."
+        },
+        "totalValue": {
+          "type": "number",
+          "description": "Computed total value (taxableValue + cgst + sgst + igst)."
+        },
+        "submittedByUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$",
+          "description": "Username of the account that submitted the registration."
+        },
+        "submittedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the submitter."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["submitted", "verified", "archived"],
+          "description": "Administrative review state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the registration was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the registration was last updated."
+        }
+      },
+      "required": [
+        "district",
+        "branchCode",
+        "branchName",
+        "billNo",
+        "invoiceDate",
+        "challanDate",
+        "work",
+        "taxMode",
+        "gstRate",
+        "taxableValue",
+        "cgst",
+        "sgst",
+        "igst",
+        "totalValue",
+        "submittedByUsername",
+        "submittedByName",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Registered application user created by Admin with salted scrypt password hash.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_.\\-]+$",
+          "description": "Unique normalized login username."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "User full name."
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Default assigned Rajasthan district."
+        },
+        "branchCode": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9\\-/]*$",
+          "description": "Optional default branch code."
+        },
+        "passwordSalt": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$",
+          "description": "Hex-encoded per-user random cryptographic salt."
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 256,
+          "pattern": "^[a-f0-9]+$",
+          "description": "Hex-encoded scrypt password digest."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the user account is permitted to log in."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user account was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user account was last updated."
+        }
+      },
+      "required": [
+        "username",
+        "displayName",
+        "district",
+        "branchCode",
+        "passwordSalt",
+        "passwordHash",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BillNumberLock": {
+      "title": "BillNumberLock",
+      "description": "Uniqueness lock ensuring no duplicate Bill No. exists across registrations.",
+      "type": "object",
+      "properties": {
+        "billNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9\\-/]+$",
+          "description": "Normalized uppercase Bill No."
+        },
+        "registrationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owning registration document ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when lock was claimed."
+        }
+      },
+      "required": ["billNo", "registrationId", "createdAt"]
+    },
+    "BranchMaster": {
+      "title": "BranchMaster",
+      "description": "Branch master entry mapping Branch Code to Branch Name and Rajasthan District.",
+      "type": "object",
+      "properties": {
+        "branchCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9\\-/]+$",
+          "description": "Unique normalized uppercase branch code."
+        },
+        "branchName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150,
+          "description": "Official branch name."
+        },
+        "district": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9\\s\\-.,/&()]+$",
+          "description": "Assigned district of Rajasthan."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when branch was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when branch was last updated."
+        }
+      },
+      "required": ["branchCode", "branchName", "district", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/registrations/{registrationId}": {
+      "schema": {
+        "$ref": "#/entities/Registration"
+      },
+      "description": "Stores branch work bill registrations with automatic GST calculations."
+    },
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AppUser"
+      },
+      "description": "Stores admin-created user accounts for User Login and User Dashboard tracking."
+    },
+    "/billNumbers/{billKey}": {
+      "schema": {
+        "$ref": "#/entities/BillNumberLock"
+      },
+      "description": "Enforces unique Bill No. values atomically across all registrations."
+    },
+    "/branches/{branchId}": {
+      "schema": {
+        "$ref": "#/entities/BranchMaster"
+      },
+      "description": "Managed branch directory mapping Branch Code to Branch Name and District."
+    }
+  }
+}

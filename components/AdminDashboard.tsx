@@ -1,0 +1,2157 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowDownUp,
+  Building2,
+  CheckCircle2,
+  Download,
+  Eye,
+  EyeOff,
+  FilePlus2,
+  KeyRound,
+  Lock,
+  LogOut,
+  Pencil,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  UserX,
+  X,
+} from 'lucide-react';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  startAfter,
+  updateDoc,
+  writeBatch,
+  type QueryDocumentSnapshot,
+  type DocumentData,
+} from 'firebase/firestore';
+import { db } from '@/lib/firebase';
+import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
+import { billLockDocId } from '@/lib/billUniqueness';
+import {
+  branchDocId,
+  type BranchRecord,
+  fetchAllBranches,
+  normalizeBranchCode,
+} from '@/lib/branchDirectory';
+import { useAdminAuth } from '@/components/AdminAuthProvider';
+import { DistrictCombobox } from '@/components/DistrictCombobox';
+import { isValidRajasthanDistrict, RAJASTHAN_DISTRICTS } from '@/lib/rajasthanDistricts';
+import {
+  type AppUserProfile,
+  exportRegistrationsToCsv,
+  FIELD_CONSTRAINTS,
+  formatCurrency,
+  type RegistrationRecord,
+  type RegistrationStatus,
+} from '@/lib/registrationSchema';
+import { RegistrationModal } from '@/components/RegistrationModal';
+import { useAsyncError } from '@/hooks/use-async-error';
+
+interface AdminDashboardProps {
+  onNavigateRegister: () => void;
+}
+
+type SortKey = 'createdAt_desc' | 'invoiceDate_desc' | 'totalValue_desc';
+type AdminSection = 'registrations' | 'branches' | 'users';
+
+export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
+  const {
+    adminToken,
+    adminUsername,
+    isAuthenticated,
+    envConfigured,
+    isClaimed,
+    statusLoaded,
+    loginAdmin,
+    setupAdmin,
+    logoutAdmin,
+  } = useAdminAuth();
+  const throwAsyncError = useAsyncError();
+
+  // Auth form state
+  const [usernameInput, setUsernameInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
+
+  // Admin workspace section
+  const [section, setSection] = useState<AdminSection>('registrations');
+
+  // Ledger state
+  const [records, setRecords] = useState<RegistrationRecord[]>([]);
+  const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  // Filters
+  const [search, setSearch] = useState('');
+  const [districtFilter, setDistrictFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | RegistrationStatus>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('createdAt_desc');
+
+  // Registration Modals
+  const [modalState, setModalState] = useState<{
+    record: RegistrationRecord;
+    mode: 'view' | 'edit';
+  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<RegistrationRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // User Management State
+  const [users, setUsers] = useState<AppUserProfile[]>([]);
+  const [usersLoaded, setUsersLoaded] = useState(false);
+  const [usersRefreshing, setUsersRefreshing] = useState(false);
+  const [usersError, setUsersError] = useState<string | null>(null);
+
+  // Add User Form State
+  const [newUserUsername, setNewUserUsername] = useState('');
+  const [newUserDisplayName, setNewUserDisplayName] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [showNewUserPass, setShowNewUserPass] = useState(false);
+  const [newUserDistrict, setNewUserDistrict] = useState('');
+  const [newUserBranchCode, setNewUserBranchCode] = useState('');
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [createUserFeedback, setCreateUserFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  // Reset Password / Delete User modals
+  const [resetPassTarget, setResetPassTarget] = useState<AppUserProfile | null>(null);
+  const [resetPassValue, setResetPassValue] = useState('');
+  const [resettingPass, setResettingPass] = useState(false);
+  const [resetPassError, setResetPassError] = useState<string | null>(null);
+  const [deleteUserTarget, setDeleteUserTarget] = useState<AppUserProfile | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
+
+  // Branch Code Management State
+  const [branches, setBranches] = useState<BranchRecord[]>([]);
+  const [branchesLoaded, setBranchesLoaded] = useState(false);
+  const [branchesRefreshing, setBranchesRefreshing] = useState(false);
+  const [branchesError, setBranchesError] = useState<string | null>(null);
+  const [branchSearch, setBranchSearch] = useState('');
+  const [editingBranch, setEditingBranch] = useState<BranchRecord | null>(null);
+  const [branchCodeInput, setBranchCodeInput] = useState('');
+  const [branchNameInput, setBranchNameInput] = useState('');
+  const [branchDistrictInput, setBranchDistrictInput] = useState('');
+  const [savingBranch, setSavingBranch] = useState(false);
+  const [branchFeedback, setBranchFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [deleteBranchTarget, setDeleteBranchTarget] = useState<BranchRecord | null>(null);
+  const [deletingBranch, setDeletingBranch] = useState(false);
+
+  const PAGE_SIZE = 100;
+  const loading = refreshing || (isAuthenticated && !hasLoaded);
+  const usersLoading =
+    usersRefreshing || (section === 'users' && isAuthenticated && !usersLoaded && !usersError);
+  const branchesLoading =
+    branchesRefreshing ||
+    (section === 'branches' && isAuthenticated && !branchesLoaded && !branchesError);
+
+  const fetchRegistrations = useCallback(async () => {
+    if (!isAuthenticated || !adminToken) return;
+    setRefreshing(true);
+    const collectionPath = 'registrations';
+    try {
+      const verifyRes = await fetch('/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+      });
+      if (!verifyRes.ok) {
+        logoutAdmin();
+        return;
+      }
+
+      const q = query(
+        collection(db, collectionPath),
+        orderBy('createdAt', 'desc'),
+        limit(PAGE_SIZE)
+      );
+      const snap = await getDocs(q);
+      const rows: RegistrationRecord[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<RegistrationRecord, 'id'>),
+      }));
+      setRecords(rows);
+      setLastDoc(snap.docs[snap.docs.length - 1] ?? null);
+      setHasMore(snap.docs.length === PAGE_SIZE);
+      setHasLoaded(true);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.LIST, collectionPath);
+      } catch (wrapped) {
+        throwAsyncError(wrapped);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [isAuthenticated, adminToken, logoutAdmin, throwAsyncError]);
+
+  const fetchUsers = useCallback(async () => {
+    if (!isAuthenticated || !adminToken) return;
+    setUsersRefreshing(true);
+    setUsersError(null);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+      });
+      if (res.status === 401) {
+        logoutAdmin();
+        return;
+      }
+      const data = (await res.json()) as {
+        users?: AppUserProfile[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setUsersError(data.error || 'Unable to load users.');
+        return;
+      }
+      setUsers(data.users || []);
+      setUsersLoaded(true);
+    } catch {
+      setUsersError('Unable to reach server to load users.');
+    } finally {
+      setUsersRefreshing(false);
+    }
+  }, [isAuthenticated, adminToken, logoutAdmin]);
+
+  const fetchBranches = useCallback(async () => {
+    if (!isAuthenticated || !adminToken) return;
+    setBranchesRefreshing(true);
+    setBranchesError(null);
+    try {
+      const verifyRes = await fetch('/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+      });
+      if (!verifyRes.ok) {
+        logoutAdmin();
+        return;
+      }
+      const rows = await fetchAllBranches();
+      setBranches(rows);
+      setBranchesLoaded(true);
+    } catch (err) {
+      setBranchesError(
+        err instanceof Error ? err.message : 'Unable to load branch codes.'
+      );
+    } finally {
+      setBranchesRefreshing(false);
+    }
+  }, [isAuthenticated, adminToken, logoutAdmin]);
+
+  const fetchMoreRegistrations = async () => {
+    if (!lastDoc || !isAuthenticated || !adminToken) return;
+    setLoadingMore(true);
+    const collectionPath = 'registrations';
+    try {
+      const q = query(
+        collection(db, collectionPath),
+        orderBy('createdAt', 'desc'),
+        startAfter(lastDoc),
+        limit(PAGE_SIZE)
+      );
+      const snap = await getDocs(q);
+      const nextRows: RegistrationRecord[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<RegistrationRecord, 'id'>),
+      }));
+      setRecords((prev) => [...prev, ...nextRows]);
+      setLastDoc(snap.docs[snap.docs.length - 1] ?? null);
+      setHasMore(snap.docs.length === PAGE_SIZE);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.LIST, collectionPath);
+      } catch (wrapped) {
+        throwAsyncError(wrapped);
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated || !adminToken) return;
+    let active = true;
+    const collectionPath = 'registrations';
+    const q = query(
+      collection(db, collectionPath),
+      orderBy('createdAt', 'desc'),
+      limit(PAGE_SIZE)
+    );
+    getDocs(q)
+      .then((snap) => {
+        if (!active) return;
+        const rows: RegistrationRecord[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<RegistrationRecord, 'id'>),
+        }));
+        setRecords(rows);
+        setLastDoc(snap.docs[snap.docs.length - 1] ?? null);
+        setHasMore(snap.docs.length === PAGE_SIZE);
+        setHasLoaded(true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        try {
+          handleFirestoreError(err, OperationType.LIST, collectionPath);
+        } catch (wrapped) {
+          throwAsyncError(wrapped);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, adminToken, throwAsyncError]);
+
+  useEffect(() => {
+    if (section !== 'users' || !isAuthenticated || !adminToken || usersLoaded) return;
+    let active = true;
+    fetch('/api/admin/users', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (!active) return;
+        if (res.status === 401) {
+          logoutAdmin();
+          return;
+        }
+        const data = (await res.json()) as {
+          users?: AppUserProfile[];
+          error?: string;
+        };
+        if (!active) return;
+        if (!res.ok) {
+          setUsersError(data.error || 'Unable to load users.');
+          return;
+        }
+        setUsers(data.users || []);
+        setUsersLoaded(true);
+        setUsersError(null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setUsersError('Unable to reach server to load users.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [section, isAuthenticated, adminToken, usersLoaded, logoutAdmin]);
+
+  useEffect(() => {
+    if (section !== 'branches' || !isAuthenticated || !adminToken || branchesLoaded) return;
+    let active = true;
+    fetchAllBranches()
+      .then((rows) => {
+        if (!active) return;
+        setBranches(rows);
+        setBranchesLoaded(true);
+        setBranchesError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setBranchesError(
+          err instanceof Error ? err.message : 'Unable to load branch codes.'
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [section, isAuthenticated, adminToken, branchesLoaded]);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthErrorMsg(null);
+    if (!usernameInput.trim() || !passwordInput) {
+      setAuthErrorMsg('Enter both administrator username and password.');
+      return;
+    }
+    setAuthSubmitting(true);
+    const result = await loginAdmin(usernameInput.trim(), passwordInput);
+    setAuthSubmitting(false);
+    if (!result.ok) {
+      setAuthErrorMsg(result.error || 'Invalid administrator credentials.');
+    } else {
+      setPasswordInput('');
+    }
+  };
+
+  const handleSetupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthErrorMsg(null);
+    const trimmedUser = usernameInput.trim();
+    if (!trimmedUser || !passwordInput) {
+      setAuthErrorMsg('Enter an administrator username and password.');
+      return;
+    }
+    if (passwordInput.length < 8) {
+      setAuthErrorMsg('Password must be at least 8 characters long.');
+      return;
+    }
+    if (passwordInput !== confirmPasswordInput) {
+      setAuthErrorMsg('Password and confirmation do not match.');
+      return;
+    }
+    setAuthSubmitting(true);
+    const result = await setupAdmin(trimmedUser, passwordInput);
+    setAuthSubmitting(false);
+    if (!result.ok) {
+      setAuthErrorMsg(result.error || 'Unable to set administrator credentials.');
+    } else {
+      setPasswordInput('');
+      setConfirmPasswordInput('');
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken) return;
+    setCreateUserFeedback(null);
+
+    if (!newUserUsername.trim() || !newUserDisplayName.trim() || !newUserPassword) {
+      setCreateUserFeedback({
+        type: 'error',
+        message: 'Username, full name, and password are required.',
+      });
+      return;
+    }
+
+    setCreatingUser(true);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          username: newUserUsername.trim(),
+          displayName: newUserDisplayName.trim(),
+          password: newUserPassword,
+          district: newUserDistrict.trim(),
+          branchCode: newUserBranchCode.trim(),
+        }),
+      });
+      const data = (await res.json()) as {
+        user?: AppUserProfile;
+        error?: string;
+      };
+      if (res.status === 401) {
+        logoutAdmin();
+        return;
+      }
+      if (!res.ok || !data.user) {
+        setCreateUserFeedback({
+          type: 'error',
+          message: data.error || 'Unable to create user account.',
+        });
+        return;
+      }
+      setUsers((prev) => [data.user!, ...prev]);
+      setUsersLoaded(true);
+      setNewUserUsername('');
+      setNewUserDisplayName('');
+      setNewUserPassword('');
+      setNewUserDistrict('');
+      setNewUserBranchCode('');
+      setCreateUserFeedback({
+        type: 'success',
+        message: `User "${data.user.username}" created and ready for User Login.`,
+      });
+    } catch {
+      setCreateUserFeedback({
+        type: 'error',
+        message: 'Network error while creating user account.',
+      });
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleToggleUserActive = async (target: AppUserProfile) => {
+    if (!adminToken) return;
+    const nextActive = !target.active;
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(target.id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ active: nextActive }),
+      });
+      if (res.status === 401) {
+        logoutAdmin();
+        return;
+      }
+      if (res.ok) {
+        setUsers((prev) =>
+          prev.map((u) => (u.id === target.id ? { ...u, active: nextActive } : u))
+        );
+      }
+    } catch {
+      setUsersError('Unable to update user status.');
+    }
+  };
+
+  const handleResetUserPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken || !resetPassTarget) return;
+    setResetPassError(null);
+    if (resetPassValue.length < 6) {
+      setResetPassError('Password must be at least 6 characters.');
+      return;
+    }
+    setResettingPass(true);
+    try {
+      const res = await fetch(
+        `/api/admin/users/${encodeURIComponent(resetPassTarget.id)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({ newPassword: resetPassValue }),
+        }
+      );
+      if (res.status === 401) {
+        logoutAdmin();
+        return;
+      }
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setResetPassError(data.error || 'Unable to reset password.');
+        return;
+      }
+      setResetPassTarget(null);
+      setResetPassValue('');
+    } catch {
+      setResetPassError('Network error while resetting password.');
+    } finally {
+      setResettingPass(false);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!adminToken || !deleteUserTarget) return;
+    setDeletingUser(true);
+    try {
+      const res = await fetch(
+        `/api/admin/users/${encodeURIComponent(deleteUserTarget.id)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }
+      );
+      if (res.status === 401) {
+        logoutAdmin();
+        return;
+      }
+      if (res.ok) {
+        setUsers((prev) => prev.filter((u) => u.id !== deleteUserTarget.id));
+        setDeleteUserTarget(null);
+      }
+    } catch {
+      setUsersError('Unable to delete user account.');
+    } finally {
+      setDeletingUser(false);
+    }
+  };
+
+  const resetBranchForm = () => {
+    setEditingBranch(null);
+    setBranchCodeInput('');
+    setBranchNameInput('');
+    setBranchDistrictInput('');
+  };
+
+  const handleSaveBranch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken) return;
+    setBranchFeedback(null);
+
+    const cleanCode = normalizeBranchCode(branchCodeInput);
+    const cleanName = branchNameInput.trim();
+    const cleanDistrict = branchDistrictInput.trim();
+
+    if (!cleanCode || !FIELD_CONSTRAINTS.branchCode.pattern.test(cleanCode) || cleanCode.length > FIELD_CONSTRAINTS.branchCode.maxLength) {
+      setBranchFeedback({
+        type: 'error',
+        message: 'Branch Code must be 1–32 characters using letters, numbers, hyphens (-), or slashes (/).',
+      });
+      return;
+    }
+
+    if (cleanName.length < FIELD_CONSTRAINTS.branchName.minLength || cleanName.length > FIELD_CONSTRAINTS.branchName.maxLength) {
+      setBranchFeedback({
+        type: 'error',
+        message: `Branch Name must be between ${FIELD_CONSTRAINTS.branchName.minLength} and ${FIELD_CONSTRAINTS.branchName.maxLength} characters.`,
+      });
+      return;
+    }
+
+    if (!cleanDistrict || !isValidRajasthanDistrict(cleanDistrict)) {
+      setBranchFeedback({
+        type: 'error',
+        message: 'Select a valid District of Rajasthan.',
+      });
+      return;
+    }
+
+    setSavingBranch(true);
+    const targetId = branchDocId(cleanCode);
+
+    try {
+      const verifyRes = await fetch('/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+      });
+      if (!verifyRes.ok) {
+        logoutAdmin();
+        return;
+      }
+
+      if (!editingBranch) {
+        const existingSnap = await getDoc(doc(db, 'branches', targetId));
+        if (existingSnap.exists()) {
+          setBranchFeedback({
+            type: 'error',
+            message: `Branch Code "${cleanCode}" already exists. Click Edit on the row to update it.`,
+          });
+          return;
+        }
+        await setDoc(doc(db, 'branches', targetId), {
+          branchCode: cleanCode,
+          branchName: cleanName,
+          district: cleanDistrict,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        setBranchFeedback({
+          type: 'success',
+          message: `Branch "${cleanCode}" (${cleanName}, ${cleanDistrict}) added.`,
+        });
+      } else if (targetId === editingBranch.id) {
+        await updateDoc(doc(db, 'branches', editingBranch.id), {
+          branchName: cleanName,
+          district: cleanDistrict,
+          updatedAt: serverTimestamp(),
+        });
+        setBranchFeedback({
+          type: 'success',
+          message: `Branch "${cleanCode}" updated.`,
+        });
+      } else {
+        const existingSnap = await getDoc(doc(db, 'branches', targetId));
+        if (existingSnap.exists()) {
+          setBranchFeedback({
+            type: 'error',
+            message: `Branch Code "${cleanCode}" already exists.`,
+          });
+          return;
+        }
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'branches', editingBranch.id));
+        batch.set(doc(db, 'branches', targetId), {
+          branchCode: cleanCode,
+          branchName: cleanName,
+          district: cleanDistrict,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        setBranchFeedback({
+          type: 'success',
+          message: `Branch updated to "${cleanCode}" (${cleanName}, ${cleanDistrict}).`,
+        });
+      }
+
+      resetBranchForm();
+      const refreshed = await fetchAllBranches();
+      setBranches(refreshed);
+      setBranchesLoaded(true);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `branches/${targetId}`);
+      } catch (wrapped) {
+        throwAsyncError(wrapped);
+      }
+    } finally {
+      setSavingBranch(false);
+    }
+  };
+
+  const handleConfirmDeleteBranch = async () => {
+    if (!adminToken || !deleteBranchTarget) return;
+    setDeletingBranch(true);
+    const docPath = `branches/${deleteBranchTarget.id}`;
+    try {
+      const verifyRes = await fetch('/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+      });
+      if (!verifyRes.ok) {
+        logoutAdmin();
+        return;
+      }
+
+      await deleteDoc(doc(db, 'branches', deleteBranchTarget.id));
+      setBranches((prev) => prev.filter((b) => b.id !== deleteBranchTarget.id));
+      if (editingBranch?.id === deleteBranchTarget.id) {
+        resetBranchForm();
+      }
+      setDeleteBranchTarget(null);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, docPath);
+      } catch (wrapped) {
+        throwAsyncError(wrapped);
+      }
+    } finally {
+      setDeletingBranch(false);
+    }
+  };
+
+  const filteredBranches = useMemo(() => {
+    const q = branchSearch.trim().toLowerCase();
+    if (!q) return branches;
+    return branches.filter((b) =>
+      [b.branchCode, b.branchName, b.district].join(' ').toLowerCase().includes(q)
+    );
+  }, [branches, branchSearch]);
+
+  const districtFilterOptions = useMemo(() => {
+    const set = new Set<string>(RAJASTHAN_DISTRICTS);
+    records.forEach((r) => {
+      if (r.district) set.add(r.district);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [records]);
+
+  const filteredRecords = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = records.filter((r) => {
+      if (districtFilter !== 'all' && r.district !== districtFilter) return false;
+      if (statusFilter !== 'all' && r.status !== statusFilter) return false;
+      if (dateFrom && r.invoiceDate < dateFrom) return false;
+      if (dateTo && r.invoiceDate > dateTo) return false;
+      if (q) {
+        const haystack = [
+          r.district,
+          r.branchCode,
+          r.branchName,
+          r.billNo,
+          r.work,
+          r.submittedByUsername,
+          r.submittedByName,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (sortBy === 'invoiceDate_desc') {
+        return b.invoiceDate.localeCompare(a.invoiceDate);
+      }
+      if (sortBy === 'totalValue_desc') {
+        return b.totalValue - a.totalValue;
+      }
+      const aMs = a.createdAt?.toMillis?.() ?? 0;
+      const bMs = b.createdAt?.toMillis?.() ?? 0;
+      return bMs - aMs;
+    });
+
+    return sorted;
+  }, [records, search, districtFilter, statusFilter, dateFrom, dateTo, sortBy]);
+
+  const kpis = useMemo(() => {
+    let taxable = 0;
+    let cgst = 0;
+    let sgst = 0;
+    let igst = 0;
+    let total = 0;
+    for (const r of filteredRecords) {
+      taxable += r.taxableValue || 0;
+      cgst += r.cgst || 0;
+      sgst += r.sgst || 0;
+      igst += r.igst || 0;
+      total += r.totalValue || 0;
+    }
+    return {
+      count: filteredRecords.length,
+      taxable,
+      totalGst: cgst + sgst + igst,
+      total,
+    };
+  }, [filteredRecords]);
+
+  const handleQuickVerify = async (record: RegistrationRecord) => {
+    const docPath = `registrations/${record.id}`;
+    try {
+      await updateDoc(doc(db, 'registrations', record.id), {
+        status: 'verified',
+        updatedAt: serverTimestamp(),
+      });
+      setRecords((prev) =>
+        prev.map((item) =>
+          item.id === record.id ? { ...item, status: 'verified' } : item
+        )
+      );
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, docPath);
+      } catch (wrapped) {
+        throwAsyncError(wrapped);
+      }
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    const docPath = `registrations/${deleteTarget.id}`;
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'registrations', deleteTarget.id));
+      if (deleteTarget.billNo?.trim()) {
+        batch.delete(doc(db, 'billNumbers', billLockDocId(deleteTarget.billNo)));
+      }
+      await batch.commit();
+      setRecords((prev) => prev.filter((r) => r.id !== deleteTarget.id));
+      setDeleteTarget(null);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, docPath);
+      } catch (wrapped) {
+        throwAsyncError(wrapped);
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  if (!statusLoaded) {
+    return (
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="max-w-md mx-auto h-64 bg-white border border-slate-200 rounded-xl animate-pulse" />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    const needsSetup = !envConfigured && !isClaimed;
+
+    return (
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="max-w-md mx-auto bg-white border border-slate-200 rounded-xl p-8">
+          <div className="flex items-center gap-3 mb-5">
+            <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-800 flex items-center justify-center shrink-0">
+              {needsSetup ? (
+                <KeyRound className="w-5 h-5" />
+              ) : (
+                <Lock className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <p className="text-xs font-medium text-slate-500">
+                {needsSetup ? 'First-Run Setup' : 'Protected Ledger'}
+              </p>
+              <h1 className="text-lg font-semibold text-slate-900">
+                {needsSetup
+                  ? 'Initialize Admin Credentials'
+                  : 'Admin Dashboard Sign-In'}
+              </h1>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-600 leading-relaxed mb-6">
+            {needsSetup
+              ? 'Set your administrator username and password once to lock and protect the registration dashboard.'
+              : 'Enter your administrator credentials to view, filter, edit, verify, export data, and manage users.'}
+          </p>
+
+          <form
+            onSubmit={needsSetup ? handleSetupSubmit : handleLoginSubmit}
+            className="space-y-4"
+            noValidate
+          >
+            <div>
+              <label
+                htmlFor="admin-username"
+                className="block text-xs font-medium text-slate-700 mb-1.5"
+              >
+                Username
+              </label>
+              <input
+                id="admin-username"
+                type="text"
+                autoComplete="username"
+                value={usernameInput}
+                onChange={(e) => {
+                  setAuthErrorMsg(null);
+                  setUsernameInput(e.target.value);
+                }}
+                placeholder="Enter username"
+                className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-password"
+                className="block text-xs font-medium text-slate-700 mb-1.5"
+              >
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                  value={passwordInput}
+                  onChange={(e) => {
+                    setAuthErrorMsg(null);
+                    setPasswordInput(e.target.value);
+                  }}
+                  placeholder="Enter password"
+                  className="w-full pl-3.5 pr-10 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {needsSetup && (
+              <div>
+                <label
+                  htmlFor="admin-confirm-password"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Confirm Password
+                </label>
+                <input
+                  id="admin-confirm-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmPasswordInput}
+                  onChange={(e) => {
+                    setAuthErrorMsg(null);
+                    setConfirmPasswordInput(e.target.value);
+                  }}
+                  placeholder="Re-enter password"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+            )}
+
+            {authErrorMsg && (
+              <div
+                role="alert"
+                className="px-3.5 py-2.5 bg-red-50 border border-red-200 rounded-lg flex items-center gap-2 text-xs text-red-800"
+              >
+                <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                <span>{authErrorMsg}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              {authSubmitting
+                ? 'Verifying...'
+                : needsSetup
+                ? 'Save Credentials & Open Dashboard'
+                : 'Sign in to Admin Dashboard'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium text-slate-500">
+            Administration / Signed in as {adminUsername}
+          </p>
+          <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            Admin Dashboard
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Section Switcher */}
+          <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setSection('registrations')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                section === 'registrations'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Registration Data
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection('branches')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                section === 'branches'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              Branch Codes
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection('users')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                section === 'users'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              User Management
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onNavigateRegister}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+            Add Invoice
+          </button>
+
+          <button
+            type="button"
+            onClick={logoutAdmin}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Lock Dashboard
+          </button>
+        </div>
+      </div>
+
+      {section === 'registrations' ? (
+        <>
+          {/* 4-Column KPI Strip */}
+          <section
+            aria-label="Summary metrics"
+            className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
+          >
+            <div className="p-5">
+              <p className="text-xs font-medium text-slate-500">Total Registrations</p>
+              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {kpis.count}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Showing filtered entries</p>
+            </div>
+            <div className="p-5">
+              <p className="text-xs font-medium text-slate-500">Total Taxable Value</p>
+              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {formatCurrency(kpis.taxable)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Base invoice amount</p>
+            </div>
+            <div className="p-5">
+              <p className="text-xs font-medium text-slate-500">
+                Total GST (CGST + SGST + IGST)
+              </p>
+              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {formatCurrency(kpis.totalGst)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Combined tax component</p>
+            </div>
+            <div className="p-5">
+              <p className="text-xs font-medium text-slate-500">Grand Total Value</p>
+              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-blue-700">
+                {formatCurrency(kpis.total)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Taxable + GST total</p>
+            </div>
+          </section>
+
+          {/* Filter & Sort Controls */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+              <div className="md:col-span-4 relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search Bill No., Branch, Work, Submitter..."
+                  className="w-full pl-10 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <select
+                  aria-label="Filter by Rajasthan district"
+                  value={districtFilter}
+                  onChange={(e) => setDistrictFilter(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700"
+                >
+                  <option value="all">All Districts (Rajasthan)</option>
+                  {districtFilterOptions.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-4 flex items-center gap-2">
+                <input
+                  type="date"
+                  aria-label="Invoice date from"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                />
+                <span className="text-xs text-slate-400 shrink-0">to</span>
+                <input
+                  type="date"
+                  aria-label="Invoice date to"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="md:col-span-2 relative">
+                <ArrowDownUp className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  aria-label="Sort registrations"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortKey)}
+                  className="w-full pl-8 pr-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg"
+                >
+                  <option value="createdAt_desc">Newest First</option>
+                  <option value="invoiceDate_desc">Invoice Date</option>
+                  <option value="totalValue_desc">Highest Value</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+              <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg">
+                {(['all', 'submitted', 'verified', 'archived'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-3 py-1 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      statusFilter === st
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-3">
+                {(search ||
+                  districtFilter !== 'all' ||
+                  statusFilter !== 'all' ||
+                  dateFrom ||
+                  dateTo) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      setDistrictFilter('all');
+                      setStatusFilter('all');
+                      setDateFrom('');
+                      setDateTo('');
+                    }}
+                    className="text-xs font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
+                  >
+                    Clear filters
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void fetchRegistrations()}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportRegistrationsToCsv(filteredRecords, 'admin-ses-portal-ledger')
+                  }
+                  disabled={filteredRecords.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export CSV
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Master 13-Field Data Grid */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            {loading ? (
+              <div className="p-6 space-y-3">
+                {[0, 1, 2, 3, 4].map((row) => (
+                  <div key={row} className="h-10 bg-slate-100 rounded animate-pulse" />
+                ))}
+              </div>
+            ) : filteredRecords.length === 0 ? (
+              <div className="p-12 text-center space-y-3">
+                <h2 className="text-base font-semibold text-slate-900">
+                  {records.length === 0
+                    ? 'No registration data recorded yet'
+                    : 'No records match the current filters'}
+                </h2>
+                <p className="text-sm text-slate-600 max-w-md mx-auto">
+                  {records.length === 0
+                    ? 'Submissions from Add Invoice will appear here immediately for review, GST verification, and CSV export.'
+                    : 'Clear or adjust your filters to inspect other registration entries.'}
+                </p>
+                {records.length === 0 && (
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={onNavigateRegister}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors cursor-pointer"
+                    >
+                      <FilePlus2 className="w-4 h-4" />
+                      Add First Invoice
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                        <th className="py-3 px-3.5 whitespace-nowrap">#</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">District</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Branch Code</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Branch Name</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Bill No.</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Invoice Date</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Challan Date</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Work</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Taxable Value</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">CGST</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">SGST</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">IGST</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Total Value</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Submitted By</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Status</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
+                      {filteredRecords.map((r, index) => (
+                        <tr key={r.id} className="hover:bg-slate-50/90 transition-colors">
+                          <td className="py-2.5 px-3.5 font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                            {index + 1}
+                          </td>
+                          <td className="py-2.5 px-3.5 whitespace-nowrap">{r.district}</td>
+                          <td className="py-2.5 px-3.5 font-mono whitespace-nowrap">
+                            {r.branchCode}
+                          </td>
+                          <td
+                            className="py-2.5 px-3.5 max-w-[160px] truncate"
+                            title={r.branchName}
+                          >
+                            {r.branchName}
+                          </td>
+                          <td className="py-2.5 px-3.5 font-mono whitespace-nowrap">
+                            {r.billNo}
+                          </td>
+                          <td className="py-2.5 px-3.5 font-mono tabular-nums whitespace-nowrap">
+                            {r.invoiceDate}
+                          </td>
+                          <td className="py-2.5 px-3.5 font-mono tabular-nums whitespace-nowrap">
+                            {r.challanDate}
+                          </td>
+                          <td
+                            className="py-2.5 px-3.5 max-w-[180px] truncate"
+                            title={r.work}
+                          >
+                            {r.work}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {formatCurrency(r.taxableValue)}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {formatCurrency(r.cgst)}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {formatCurrency(r.sgst)}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {formatCurrency(r.igst)}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                            {formatCurrency(r.totalValue)}
+                          </td>
+                          <td className="py-2.5 px-3.5 font-mono whitespace-nowrap text-slate-600">
+                            {r.submittedByUsername || 'guest'}
+                          </td>
+                          <td className="py-2.5 px-3.5 whitespace-nowrap capitalize font-medium">
+                            <span
+                              className={
+                                r.status === 'verified'
+                                  ? 'text-emerald-700'
+                                  : r.status === 'archived'
+                                  ? 'text-slate-500'
+                                  : 'text-amber-700'
+                              }
+                            >
+                              {r.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setModalState({ record: r, mode: 'view' })}
+                                title="Inspect record"
+                                className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setModalState({ record: r, mode: 'edit' })}
+                                title="Edit record"
+                                className="p-1.5 text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              {r.status === 'submitted' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleQuickVerify(r)}
+                                  title="Mark as verified"
+                                  className="p-1.5 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-4 h-4" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(r)}
+                                title="Delete record"
+                                className="p-1.5 text-red-700 hover:text-red-900 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {hasMore && (
+                  <div className="p-4 border-t border-slate-200 flex justify-center">
+                    <button
+                      type="button"
+                      disabled={loadingMore}
+                      onClick={() => void fetchMoreRegistrations()}
+                      className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                    >
+                      {loadingMore ? 'Loading more...' : 'Load Older Registrations'}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </>
+      ) : section === 'branches' ? (
+        /* Branch Code Management Panel */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Add / Edit Branch Form */}
+          <form
+            onSubmit={handleSaveBranch}
+            noValidate
+            className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                  <Building2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    {editingBranch ? `Edit Branch · ${editingBranch.branchCode}` : 'Add Branch Code'}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Map Branch Code to Branch Name and District for auto-fill on Add Invoice.
+                  </p>
+                </div>
+              </div>
+              {editingBranch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBranchFeedback(null);
+                    resetBranchForm();
+                  }}
+                  className="text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="mgmt-branch-code"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Branch Code <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="mgmt-branch-code"
+                  type="text"
+                  value={branchCodeInput}
+                  onChange={(e) => {
+                    setBranchFeedback(null);
+                    setBranchCodeInput(e.target.value.toUpperCase());
+                  }}
+                  maxLength={FIELD_CONSTRAINTS.branchCode.maxLength}
+                  placeholder="e.g. RJ-104"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="mgmt-branch-name"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Branch Name <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="mgmt-branch-name"
+                  type="text"
+                  value={branchNameInput}
+                  onChange={(e) => {
+                    setBranchFeedback(null);
+                    setBranchNameInput(e.target.value);
+                  }}
+                  maxLength={FIELD_CONSTRAINTS.branchName.maxLength}
+                  placeholder="e.g. MI Road Main Branch"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="mgmt-branch-district"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  District (Rajasthan) <span className="text-red-600">*</span>
+                </label>
+                <DistrictCombobox
+                  id="mgmt-branch-district"
+                  value={branchDistrictInput}
+                  onChange={(d) => {
+                    setBranchFeedback(null);
+                    setBranchDistrictInput(d);
+                  }}
+                  placeholder="Search Rajasthan district..."
+                />
+              </div>
+            </div>
+
+            {branchFeedback && (
+              <div
+                role="status"
+                className={`px-3.5 py-2.5 rounded-lg border flex items-center gap-2 text-xs ${
+                  branchFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                }`}
+              >
+                {branchFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{branchFeedback.message}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingBranch}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              <Building2 className="w-4 h-4" />
+              {savingBranch
+                ? 'Saving...'
+                : editingBranch
+                ? 'Update Branch Code'
+                : 'Add Branch Code'}
+            </button>
+          </form>
+
+          {/* Branch Code Directory */}
+          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Managed Branch Codes ({branches.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Entering any saved Branch Code on Add Invoice auto-fills Branch Name and District.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void fetchBranches()}
+                disabled={branchesLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 self-start sm:self-auto cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${branchesLoading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+
+            <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/50">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={branchSearch}
+                  onChange={(e) => setBranchSearch(e.target.value)}
+                  placeholder="Filter by Branch Code, Branch Name, or District..."
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700"
+                />
+              </div>
+            </div>
+
+            {branchesError && (
+              <div className="m-4 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+                {branchesError}
+              </div>
+            )}
+
+            {branchesLoading && !branchesLoaded ? (
+              <div className="p-6 space-y-3">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="h-10 bg-slate-100 rounded animate-pulse" />
+                ))}
+              </div>
+            ) : filteredBranches.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <p className="text-sm font-medium text-slate-900">
+                  {branches.length === 0
+                    ? 'No branch codes added yet'
+                    : 'No matching branch codes found'}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {branches.length === 0
+                    ? 'Add Branch Codes on the left so operators get instant Branch Name and District auto-fill.'
+                    : 'Try clearing or adjusting your search query.'}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                      <th className="py-3 px-4 whitespace-nowrap">#</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Branch Code</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Branch Name</th>
+                      <th className="py-3 px-4 whitespace-nowrap">District</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
+                    {filteredBranches.map((b, idx) => (
+                      <tr key={b.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                          {b.branchCode}
+                        </td>
+                        <td className="py-2.5 px-4 max-w-[220px] truncate" title={b.branchName}>
+                          {b.branchName}
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">{b.district}</td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBranchFeedback(null);
+                                setEditingBranch(b);
+                                setBranchCodeInput(b.branchCode);
+                                setBranchNameInput(b.branchName);
+                                setBranchDistrictInput(b.district);
+                              }}
+                              title="Edit branch"
+                              className="p-1.5 text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteBranchTarget(b)}
+                              title="Delete branch"
+                              className="p-1.5 text-red-700 hover:text-red-900 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      ) : (
+        /* User Management Panel */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Add User Form */}
+          <form
+            onSubmit={handleCreateUser}
+            noValidate
+            className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                <UserPlus className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Add New User Account
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Create login credentials for branch operators to submit and view their data.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="new-user-username"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Username <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="new-user-username"
+                  type="text"
+                  value={newUserUsername}
+                  onChange={(e) => {
+                    setCreateUserFeedback(null);
+                    setNewUserUsername(e.target.value);
+                  }}
+                  placeholder="e.g. ramesh.jaipur"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="new-user-name"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Full Name <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="new-user-name"
+                  type="text"
+                  value={newUserDisplayName}
+                  onChange={(e) => {
+                    setCreateUserFeedback(null);
+                    setNewUserDisplayName(e.target.value);
+                  }}
+                  placeholder="e.g. Ramesh Sharma"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="new-user-password"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Password <span className="text-red-600">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    id="new-user-password"
+                    type={showNewUserPass ? 'text' : 'password'}
+                    value={newUserPassword}
+                    onChange={(e) => {
+                      setCreateUserFeedback(null);
+                      setNewUserPassword(e.target.value);
+                    }}
+                    placeholder="Minimum 6 characters"
+                    className="w-full pl-3.5 pr-10 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewUserPass((p) => !p)}
+                    aria-label={showNewUserPass ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    {showNewUserPass ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="new-user-district"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Assigned District (Rajasthan)
+                </label>
+                <DistrictCombobox
+                  id="new-user-district"
+                  value={newUserDistrict}
+                  onChange={(d) => setNewUserDistrict(d)}
+                  placeholder="Optional default district..."
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="new-user-branch"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Default Branch Code
+                </label>
+                <input
+                  id="new-user-branch"
+                  type="text"
+                  value={newUserBranchCode}
+                  onChange={(e) => setNewUserBranchCode(e.target.value)}
+                  placeholder="Optional e.g. RJ-101"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+            </div>
+
+            {createUserFeedback && (
+              <div
+                role="status"
+                className={`px-3.5 py-2.5 rounded-lg border flex items-center gap-2 text-xs ${
+                  createUserFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                }`}
+              >
+                {createUserFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{createUserFeedback.message}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={creatingUser}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4" />
+              {creatingUser ? 'Creating User...' : 'Add User'}
+            </button>
+          </form>
+
+          {/* Users Directory */}
+          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Registered Users ({users.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Users created here can log in via User Login and view their submissions in User Dashboard.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void fetchUsers()}
+                disabled={usersLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+
+            {usersError && (
+              <div className="m-4 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+                {usersError}
+              </div>
+            )}
+
+            {usersLoading && !usersLoaded ? (
+              <div className="p-6 space-y-3">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="h-10 bg-slate-100 rounded animate-pulse" />
+                ))}
+              </div>
+            ) : users.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <p className="text-sm font-medium text-slate-900">No user accounts added yet</p>
+                <p className="text-xs text-slate-500">
+                  Use the Add New User form on the left to create credentials for branch staff.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                      <th className="py-3 px-4 whitespace-nowrap">Username</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Full Name</th>
+                      <th className="py-3 px-4 whitespace-nowrap">District</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Branch</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
+                    {users.map((u) => (
+                      <tr key={u.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-2.5 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                          {u.username}
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">{u.displayName}</td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          {u.district || '—'}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono whitespace-nowrap">
+                          {u.branchCode || '—'}
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap font-medium">
+                          <span
+                            className={
+                              u.active ? 'text-emerald-700' : 'text-slate-500'
+                            }
+                          >
+                            {u.active ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleUserActive(u)}
+                              title={u.active ? 'Deactivate user' : 'Activate user'}
+                              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                            >
+                              {u.active ? (
+                                <UserX className="w-4 h-4" />
+                              ) : (
+                                <UserCheck className="w-4 h-4 text-emerald-700" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResetPassTarget(u);
+                                setResetPassValue('');
+                                setResetPassError(null);
+                              }}
+                              title="Reset password"
+                              className="p-1.5 text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                            >
+                              <KeyRound className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteUserTarget(u)}
+                              title="Delete user"
+                              className="p-1.5 text-red-700 hover:text-red-900 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Registration Detail / Edit Modal */}
+      {modalState && (
+        <RegistrationModal
+          record={modalState.record}
+          mode={modalState.mode}
+          canChangeStatus={true}
+          onClose={() => setModalState(null)}
+          onSaved={() => void fetchRegistrations()}
+        />
+      )}
+
+      {/* Registration Delete Confirmation */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
+            <h2 className="text-base font-semibold text-slate-900">
+              Delete registration entry?
+            </h2>
+            <p className="text-sm text-slate-600">
+              This will permanently remove Bill No.{' '}
+              <span className="font-mono font-medium">{deleteTarget.billNo}</span> for{' '}
+              {deleteTarget.branchName}.
+            </p>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDelete()}
+                disabled={deleting}
+                className="px-4 py-2 text-xs font-medium text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
+              >
+                {deleting ? 'Deleting...' : 'Delete Entry'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reset User Password Modal */}
+      {resetPassTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">
+                Reset Password · {resetPassTarget.username}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setResetPassTarget(null)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleResetUserPassword} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  New Password
+                </label>
+                <input
+                  type="password"
+                  value={resetPassValue}
+                  onChange={(e) => {
+                    setResetPassError(null);
+                    setResetPassValue(e.target.value);
+                  }}
+                  placeholder="Minimum 6 characters"
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+              {resetPassError && (
+                <p className="text-xs text-red-700">{resetPassError}</p>
+              )}
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setResetPassTarget(null)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={resettingPass}
+                  className="px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+                >
+                  {resettingPass ? 'Saving...' : 'Update Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete User Confirmation */}
+      {deleteUserTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
+            <h2 className="text-base font-semibold text-slate-900">
+              Delete user account?
+            </h2>
+            <p className="text-sm text-slate-600">
+              Remove user{' '}
+              <span className="font-mono font-medium">{deleteUserTarget.username}</span> (
+              {deleteUserTarget.displayName})? They will no longer be able to sign in.
+            </p>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteUserTarget(null)}
+                disabled={deletingUser}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDeleteUser()}
+                disabled={deletingUser}
+                className="px-4 py-2 text-xs font-medium text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
+              >
+                {deletingUser ? 'Deleting...' : 'Delete User'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Branch Confirmation */}
+      {deleteBranchTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
+            <h2 className="text-base font-semibold text-slate-900">
+              Delete branch code?
+            </h2>
+            <p className="text-sm text-slate-600">
+              Remove branch{' '}
+              <span className="font-mono font-medium">{deleteBranchTarget.branchCode}</span> (
+              {deleteBranchTarget.branchName}, {deleteBranchTarget.district})? Existing registrations will not be affected.
+            </p>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteBranchTarget(null)}
+                disabled={deletingBranch}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDeleteBranch()}
+                disabled={deletingBranch}
+                className="px-4 py-2 text-xs font-medium text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
+              >
+                {deletingBranch ? 'Deleting...' : 'Delete Branch'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

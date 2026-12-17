@@ -1,0 +1,6 @@
+{
+  "name": "BillReg",
+  "description": "Branch billing registration portal with automatic GST calculations, field validation, and an administrative ledger dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

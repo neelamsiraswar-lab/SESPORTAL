@@ -1,0 +1,275 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBillLockId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 140 && id.matches('^bill_[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMoney(val, maxLimit) {
+      return (val is int || val is float) && val >= 0 && val <= maxLimit;
+    }
+
+    // -------------------------------------------------------------------------
+    // Registration Validation Blueprint
+    // -------------------------------------------------------------------------
+    function isValidRegistration(data) {
+      return data.keys().hasAll([
+        'district',
+        'branchCode',
+        'branchName',
+        'billNo',
+        'invoiceDate',
+        'challanDate',
+        'work',
+        'taxMode',
+        'gstRate',
+        'taxableValue',
+        'cgst',
+        'sgst',
+        'igst',
+        'totalValue',
+        'submittedByUsername',
+        'submittedByName',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'sn',
+        'district',
+        'branchCode',
+        'branchName',
+        'billNo',
+        'invoiceDate',
+        'challanDate',
+        'work',
+        'taxMode',
+        'gstRate',
+        'taxableValue',
+        'cgst',
+        'sgst',
+        'igst',
+        'totalValue',
+        'submittedByUsername',
+        'submittedByName',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      (!('sn' in data) || (data.sn is string && data.sn.size() >= 1 && data.sn.size() <= 32)) &&
+      data.district is string && data.district.size() >= 2 && data.district.size() <= 100 && data.district.matches('^[a-zA-Z0-9\\s\\-.,/&()]+$') &&
+      data.branchCode is string && data.branchCode.size() >= 1 && data.branchCode.size() <= 32 && data.branchCode.matches('^[a-zA-Z0-9\\-/]+$') &&
+      data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 150 &&
+      data.billNo is string && data.billNo.size() >= 1 && data.billNo.size() <= 64 && data.billNo.matches('^[a-zA-Z0-9\\-/]+$') &&
+      data.invoiceDate is string && data.invoiceDate.size() == 10 && data.invoiceDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      data.challanDate is string && data.challanDate.size() == 10 && data.challanDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      data.work is string && data.work.size() >= 3 && data.work.size() <= 500 &&
+      data.taxMode is string && data.taxMode in ['intra', 'inter', 'manual'] &&
+      (data.gstRate is int || data.gstRate is float) && data.gstRate >= 0 && data.gstRate <= 100 &&
+      isValidMoney(data.taxableValue, 10000000000) &&
+      isValidMoney(data.cgst, 10000000000) &&
+      isValidMoney(data.sgst, 10000000000) &&
+      isValidMoney(data.igst, 10000000000) &&
+      isValidMoney(data.totalValue, 40000000000) &&
+      math.abs(data.totalValue - (data.taxableValue + data.cgst + data.sgst + data.igst)) <= 0.02 &&
+      data.submittedByUsername is string && data.submittedByUsername.size() >= 1 && data.submittedByUsername.size() <= 64 && data.submittedByUsername.matches('^[a-zA-Z0-9_.\\-]+$') &&
+      data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 120 &&
+      data.status is string && data.status in ['submitted', 'verified', 'archived'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // AppUser Validation Blueprint
+    // -------------------------------------------------------------------------
+    function isValidAppUser(data) {
+      return data.keys().hasAll([
+        'username',
+        'displayName',
+        'district',
+        'branchCode',
+        'passwordSalt',
+        'passwordHash',
+        'active',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'username',
+        'displayName',
+        'district',
+        'branchCode',
+        'passwordSalt',
+        'passwordHash',
+        'active',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.username is string && data.username.size() >= 2 && data.username.size() <= 64 && data.username.matches('^[a-z0-9_.\\-]+$') &&
+      data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120 &&
+      data.district is string && data.district.size() <= 100 &&
+      data.branchCode is string && data.branchCode.size() <= 32 && data.branchCode.matches('^[a-zA-Z0-9\\-/]*$') &&
+      data.passwordSalt is string && data.passwordSalt.size() >= 32 && data.passwordSalt.size() <= 64 && data.passwordSalt.matches('^[a-f0-9]+$') &&
+      data.passwordHash is string && data.passwordHash.size() >= 64 && data.passwordHash.size() <= 256 && data.passwordHash.matches('^[a-f0-9]+$') &&
+      data.active is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidBillLock(data) {
+      return data.keys().hasAll(['billNo', 'registrationId', 'createdAt']) &&
+        data.keys().hasOnly(['billNo', 'registrationId', 'createdAt']) &&
+        data.billNo is string && data.billNo.size() >= 1 && data.billNo.size() <= 64 && data.billNo.matches('^[a-zA-Z0-9\\-/]+$') &&
+        isValidId(data.registrationId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBranch(data) {
+      return data.keys().hasAll(['branchCode', 'branchName', 'district', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['branchCode', 'branchName', 'district', 'createdAt', 'updatedAt']) &&
+        data.branchCode is string && data.branchCode.size() >= 1 && data.branchCode.size() <= 32 && data.branchCode.matches('^[a-zA-Z0-9\\-/]+$') &&
+        data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 150 &&
+        data.district is string && data.district.size() >= 2 && data.district.size() <= 100 && data.district.matches('^[a-zA-Z0-9\\s\\-.,/&()]+$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /registrations/{registrationId}
+    // -------------------------------------------------------------------------
+    match /registrations/{registrationId} {
+      allow get: if isValidId(registrationId);
+
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+
+      allow create: if isValidId(registrationId) &&
+        isValidRegistration(incoming()) &&
+        !('sn' in incoming()) &&
+        incoming().status == 'submitted' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(registrationId) &&
+        isValidRegistration(incoming()) &&
+        incoming().submittedByUsername == existing().submittedByUsername &&
+        incoming().submittedByName == existing().submittedByName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'district',
+          'branchCode',
+          'branchName',
+          'billNo',
+          'invoiceDate',
+          'challanDate',
+          'work',
+          'taxMode',
+          'gstRate',
+          'taxableValue',
+          'cgst',
+          'sgst',
+          'igst',
+          'totalValue',
+          'status',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(registrationId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /users/{userId}
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+
+      allow create: if isValidId(userId) &&
+        isValidAppUser(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isValidAppUser(incoming()) &&
+        incoming().username == existing().username &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'district',
+          'branchCode',
+          'passwordSalt',
+          'passwordHash',
+          'active',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /billNumbers/{billKey} (Atomic Bill No. Uniqueness Lock)
+    // -------------------------------------------------------------------------
+    match /billNumbers/{billKey} {
+      allow get: if isValidBillLockId(billKey);
+
+      allow create: if isValidBillLockId(billKey) &&
+        isValidBillLock(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isValidBillLockId(billKey);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /branches/{branchId} (Branch Code Master Directory)
+    // -------------------------------------------------------------------------
+    match /branches/{branchId} {
+      allow get: if isValidId(branchId);
+
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+
+      allow create: if isValidId(branchId) &&
+        isValidBranch(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(branchId) &&
+        isValidBranch(incoming()) &&
+        incoming().branchCode == existing().branchCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'branchName',
+          'district',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(branchId);
+    }
+  }
+}
