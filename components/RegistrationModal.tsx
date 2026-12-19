@@ -19,6 +19,8 @@ import {
   FIELD_CONSTRAINTS,
   formatCurrency,
   GST_RATE_PRESETS,
+  getPaymentStatus,
+  type PaymentStatus,
   type RegistrationFormState,
   type RegistrationRecord,
   type RegistrationStatus,
@@ -62,6 +64,9 @@ export function RegistrationModal({
     igst: String(record.igst),
   });
   const [status, setStatus] = useState<RegistrationStatus>(record.status);
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>(
+    getPaymentStatus(record)
+  );
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -139,6 +144,7 @@ export function RegistrationModal({
 
       if (canChangeStatus) {
         updates.status = status;
+        updates.paymentStatus = paymentStatus;
       }
 
       const oldBillKey = billLockDocId(record.billNo);
@@ -239,6 +245,18 @@ export function RegistrationModal({
               <div>
                 <p className="text-xs text-slate-500">Status</p>
                 <p className="mt-0.5 font-medium capitalize text-slate-900">{record.status}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Payment Status</p>
+                <p
+                  className={`mt-0.5 font-medium capitalize ${
+                    getPaymentStatus(record) === 'paid'
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
+                  }`}
+                >
+                  {getPaymentStatus(record)}
+                </p>
               </div>
             </div>
 
@@ -381,18 +399,31 @@ export function RegistrationModal({
                 )}
               </div>
               {canChangeStatus && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as RegistrationStatus)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
-                  >
-                    <option value="submitted">Submitted</option>
-                    <option value="verified">Verified</option>
-                    <option value="archived">Archived</option>
-                  </select>
-                </div>
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
+                    <select
+                      value={status}
+                      onChange={(e) => setStatus(e.target.value as RegistrationStatus)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                    >
+                      <option value="submitted">Submitted</option>
+                      <option value="verified">Verified</option>
+                      <option value="archived">Archived</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Payment Status</label>
+                    <select
+                      value={paymentStatus}
+                      onChange={(e) => setPaymentStatus(e.target.value as PaymentStatus)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                    >
+                      <option value="pending">Pending</option>
+                      <option value="paid">Paid</option>
+                    </select>
+                  </div>
+                </>
               )}
             </div>
 

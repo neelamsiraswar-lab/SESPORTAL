@@ -27,6 +27,7 @@ import { useAdminAuth } from '@/components/AdminAuthProvider';
 import {
   exportRegistrationsToCsv,
   formatCurrency,
+  getPaymentStatus,
   type RegistrationRecord,
   type RegistrationStatus,
 } from '@/lib/registrationSchema';
@@ -474,6 +475,7 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">IGST</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">Total Value</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">Payment</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
@@ -524,6 +526,17 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
                         }
                       >
                         {r.status}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3.5 whitespace-nowrap capitalize font-medium">
+                      <span
+                        className={
+                          getPaymentStatus(r) === 'paid'
+                            ? 'text-emerald-700'
+                            : 'text-amber-700'
+                        }
+                      >
+                        {getPaymentStatus(r)}
                       </span>
                     </td>
                     <td className="py-2.5 px-3.5 text-right whitespace-nowrap">

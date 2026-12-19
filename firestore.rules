@@ -75,6 +75,7 @@ service cloud.firestore {
         'submittedByUsername',
         'submittedByName',
         'status',
+        'paymentStatus',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -97,6 +98,7 @@ service cloud.firestore {
       data.submittedByUsername is string && data.submittedByUsername.size() >= 1 && data.submittedByUsername.size() <= 64 && data.submittedByUsername.matches('^[a-zA-Z0-9_.\\-]+$') &&
       data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 120 &&
       data.status is string && data.status in ['submitted', 'verified', 'archived'] &&
+      (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus in ['pending', 'paid'])) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -168,6 +170,7 @@ service cloud.firestore {
         isValidRegistration(incoming()) &&
         !('sn' in incoming()) &&
         incoming().status == 'submitted' &&
+        incoming().paymentStatus == 'pending' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
@@ -193,6 +196,7 @@ service cloud.firestore {
           'igst',
           'totalValue',
           'status',
+          'paymentStatus',
           'updatedAt'
         ]);
 

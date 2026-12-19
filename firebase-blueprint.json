@@ -99,6 +99,11 @@
           "enum": ["submitted", "verified", "archived"],
           "description": "Administrative review state."
         },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["pending", "paid"],
+          "description": "Bill payment status managed by Admin (pending or paid)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

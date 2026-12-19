@@ -291,6 +291,7 @@ export function RegistrationForm({
       submittedByUsername: submittedByUsername.slice(0, 64),
       submittedByName: submittedByName.slice(0, 120),
       status: 'submitted' as const,
+      paymentStatus: 'pending' as const,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };

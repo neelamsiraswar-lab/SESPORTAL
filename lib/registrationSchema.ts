@@ -3,6 +3,11 @@ import { isValidRajasthanDistrict } from '@/lib/rajasthanDistricts';
 
 export type TaxMode = 'intra' | 'inter' | 'manual';
 export type RegistrationStatus = 'submitted' | 'verified' | 'archived';
+export type PaymentStatus = 'pending' | 'paid';
+
+export function getPaymentStatus(record: { paymentStatus?: PaymentStatus | null }): PaymentStatus {
+  return record.paymentStatus === 'paid' ? 'paid' : 'pending';
+}
 
 /**
  * Validation constraints synchronized verbatim with firebase-blueprint.json and firestore.rules
@@ -80,6 +85,7 @@ export interface RegistrationRecord {
   submittedByUsername: string;
   submittedByName: string;
   status: RegistrationStatus;
+  paymentStatus?: PaymentStatus;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -308,6 +314,7 @@ export function exportRegistrationsToCsv(records: RegistrationRecord[], filename
     'IGST',
     'TOTAL VALUE',
     'STATUS',
+    'PAYMENT STATUS',
     'SUBMITTED BY',
   ];
 
@@ -328,6 +335,7 @@ export function exportRegistrationsToCsv(records: RegistrationRecord[], filename
     r.igst.toFixed(2),
     r.totalValue.toFixed(2),
     r.status.toUpperCase(),
+    getPaymentStatus(r).toUpperCase(),
     r.submittedByUsername || 'guest',
   ]);
 

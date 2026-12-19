@@ -58,10 +58,13 @@ import {
   exportRegistrationsToCsv,
   FIELD_CONSTRAINTS,
   formatCurrency,
+  getPaymentStatus,
+  type PaymentStatus,
   type RegistrationRecord,
   type RegistrationStatus,
 } from '@/lib/registrationSchema';
 import { RegistrationModal } from '@/components/RegistrationModal';
+import { DeleteConfirmDialog } from '@/components/DeleteConfirmDialog';
 import { useAsyncError } from '@/hooks/use-async-error';
 
 interface AdminDashboardProps {
@@ -108,6 +111,8 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [search, setSearch] = useState('');
   const [districtFilter, setDistrictFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | RegistrationStatus>('all');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | PaymentStatus>('all');
+  const [updatingPaymentId, setUpdatingPaymentId] = useState<string | null>(null);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('createdAt_desc');
@@ -146,6 +151,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [resetPassError, setResetPassError] = useState<string | null>(null);
   const [deleteUserTarget, setDeleteUserTarget] = useState<AppUserProfile | null>(null);
   const [deletingUser, setDeletingUser] = useState(false);
+  const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
 
   // Branch Code Management State
   const [branches, setBranches] = useState<BranchRecord[]>([]);
@@ -568,6 +574,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const handleConfirmDeleteUser = async () => {
     if (!adminToken || !deleteUserTarget) return;
     setDeletingUser(true);
+    setDeleteUserError(null);
     try {
       const res = await fetch(
         `/api/admin/users/${encodeURIComponent(deleteUserTarget.id)}`,
@@ -580,12 +587,15 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         logoutAdmin();
         return;
       }
-      if (res.ok) {
-        setUsers((prev) => prev.filter((u) => u.id !== deleteUserTarget.id));
-        setDeleteUserTarget(null);
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setDeleteUserError(data.error || 'Unable to delete user account.');
+        return;
       }
+      setUsers((prev) => prev.filter((u) => u.id !== deleteUserTarget.id));
+      setDeleteUserTarget(null);
     } catch {
-      setUsersError('Unable to delete user account.');
+      setDeleteUserError('Unable to reach server to delete user account.');
     } finally {
       setDeletingUser(false);
     }
@@ -766,8 +776,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = records.filter((r) => {
+      const paymentStatus = getPaymentStatus(r);
       if (districtFilter !== 'all' && r.district !== districtFilter) return false;
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
+      if (paymentStatusFilter !== 'all' && paymentStatus !== paymentStatusFilter) return false;
       if (dateFrom && r.invoiceDate < dateFrom) return false;
       if (dateTo && r.invoiceDate > dateTo) return false;
       if (q) {
@@ -779,6 +791,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           r.work,
           r.submittedByUsername,
           r.submittedByName,
+          paymentStatus,
         ]
           .join(' ')
           .toLowerCase();
@@ -801,7 +814,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     });
 
     return sorted;
-  }, [records, search, districtFilter, statusFilter, dateFrom, dateTo, sortBy]);
+  }, [records, search, districtFilter, statusFilter, paymentStatusFilter, dateFrom, dateTo, sortBy]);
 
   const kpis = useMemo(() => {
     let taxable = 0;
@@ -809,18 +822,34 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     let sgst = 0;
     let igst = 0;
     let total = 0;
+    let paidCount = 0;
+    let paidTotal = 0;
+    let pendingCount = 0;
+    let pendingTotal = 0;
     for (const r of filteredRecords) {
+      const rowTotal = r.totalValue || 0;
       taxable += r.taxableValue || 0;
       cgst += r.cgst || 0;
       sgst += r.sgst || 0;
       igst += r.igst || 0;
-      total += r.totalValue || 0;
+      total += rowTotal;
+      if (getPaymentStatus(r) === 'paid') {
+        paidCount += 1;
+        paidTotal += rowTotal;
+      } else {
+        pendingCount += 1;
+        pendingTotal += rowTotal;
+      }
     }
     return {
       count: filteredRecords.length,
       taxable,
       totalGst: cgst + sgst + igst,
       total,
+      paidCount,
+      paidTotal,
+      pendingCount,
+      pendingTotal,
     };
   }, [filteredRecords]);
 
@@ -842,6 +871,34 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       } catch (wrapped) {
         throwAsyncError(wrapped);
       }
+    }
+  };
+
+  const handlePaymentStatusChange = async (
+    record: RegistrationRecord,
+    nextStatus: PaymentStatus
+  ) => {
+    if (getPaymentStatus(record) === nextStatus) return;
+    setUpdatingPaymentId(record.id);
+    const docPath = `registrations/${record.id}`;
+    try {
+      await updateDoc(doc(db, 'registrations', record.id), {
+        paymentStatus: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      setRecords((prev) =>
+        prev.map((item) =>
+          item.id === record.id ? { ...item, paymentStatus: nextStatus } : item
+        )
+      );
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, docPath);
+      } catch (wrapped) {
+        throwAsyncError(wrapped);
+      }
+    } finally {
+      setUpdatingPaymentId((curr) => (curr === record.id ? null : curr));
     }
   };
 
@@ -1096,40 +1153,66 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
 
       {section === 'registrations' ? (
         <>
-          {/* 4-Column KPI Strip */}
+          {/* 4-Column KPI Strip + Payment Status Breakdown */}
           <section
             aria-label="Summary metrics"
-            className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
+            className="bg-white border border-slate-200 rounded-xl overflow-hidden"
           >
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Total Registrations</p>
-              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                {kpis.count}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">Showing filtered entries</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+              <div className="p-5">
+                <p className="text-xs font-medium text-slate-500">Total Registrations</p>
+                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                  {kpis.count}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">Showing filtered entries</p>
+              </div>
+              <div className="p-5">
+                <p className="text-xs font-medium text-slate-500">Total Taxable Value</p>
+                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                  {formatCurrency(kpis.taxable)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">Base invoice amount</p>
+              </div>
+              <div className="p-5">
+                <p className="text-xs font-medium text-slate-500">
+                  Total GST (CGST + SGST + IGST)
+                </p>
+                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                  {formatCurrency(kpis.totalGst)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">Combined tax component</p>
+              </div>
+              <div className="p-5">
+                <p className="text-xs font-medium text-slate-500">Grand Total Value</p>
+                <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-blue-700">
+                  {formatCurrency(kpis.total)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">Taxable + GST total</p>
+              </div>
             </div>
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Total Taxable Value</p>
-              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                {formatCurrency(kpis.taxable)}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">Base invoice amount</p>
-            </div>
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">
-                Total GST (CGST + SGST + IGST)
-              </p>
-              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                {formatCurrency(kpis.totalGst)}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">Combined tax component</p>
-            </div>
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Grand Total Value</p>
-              <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-blue-700">
-                {formatCurrency(kpis.total)}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">Taxable + GST total</p>
+            <div className="border-t border-slate-200 bg-slate-50/60 grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+              <div className="px-5 py-3 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                  <span className="text-xs font-medium text-slate-700">
+                    Paid Bills ({kpis.paidCount})
+                  </span>
+                </div>
+                <span className="text-sm font-mono font-semibold tabular-nums text-emerald-700">
+                  {formatCurrency(kpis.paidTotal)}
+                </span>
+              </div>
+              <div className="px-5 py-3 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                  <span className="text-xs font-medium text-slate-700">
+                    Pending Bills ({kpis.pendingCount})
+                  </span>
+                </div>
+                <span className="text-sm font-mono font-semibold tabular-nums text-amber-700">
+                  {formatCurrency(kpis.pendingTotal)}
+                </span>
+              </div>
             </div>
           </section>
 
@@ -1197,27 +1280,55 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-              <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg">
-                {(['all', 'submitted', 'verified', 'archived'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setStatusFilter(st)}
-                    className={`px-3 py-1 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      statusFilter === st
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg">
+                  {(['all', 'submitted', 'verified', 'archived'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStatusFilter(st)}
+                      className={`px-3 py-1 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        statusFilter === st
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Filter by bill payment status"
+                  className="inline-flex items-center p-1 bg-slate-100 rounded-lg"
+                >
+                  {(['all', 'pending', 'paid'] as const).map((ps) => (
+                    <button
+                      key={ps}
+                      type="button"
+                      onClick={() => setPaymentStatusFilter(ps)}
+                      className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        paymentStatusFilter === ps
+                          ? ps === 'paid'
+                            ? 'bg-white text-emerald-700 shadow-xs'
+                            : ps === 'pending'
+                            ? 'bg-white text-amber-700 shadow-xs'
+                            : 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {ps === 'all' ? 'All Payments' : ps === 'paid' ? 'Paid' : 'Pending'}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="flex items-center gap-3">
                 {(search ||
                   districtFilter !== 'all' ||
                   statusFilter !== 'all' ||
+                  paymentStatusFilter !== 'all' ||
                   dateFrom ||
                   dateTo) && (
                   <button
@@ -1226,6 +1337,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                       setSearch('');
                       setDistrictFilter('all');
                       setStatusFilter('all');
+                      setPaymentStatusFilter('all');
                       setDateFrom('');
                       setDateTo('');
                     }}
@@ -1312,6 +1424,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                         <th className="py-3 px-3.5 text-right whitespace-nowrap">Total Value</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Submitted By</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Status</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Payment</th>
                         <th className="py-3 px-3.5 text-right whitespace-nowrap">Actions</th>
                       </tr>
                     </thead>
@@ -1376,6 +1489,33 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                             >
                               {r.status}
                             </span>
+                          </td>
+                          <td className="py-2.5 px-3.5 whitespace-nowrap">
+                            {(() => {
+                              const ps = getPaymentStatus(r);
+                              const isUpdating = updatingPaymentId === r.id;
+                              return (
+                                <select
+                                  aria-label={`Payment status for Bill No. ${r.billNo}`}
+                                  value={ps}
+                                  disabled={isUpdating}
+                                  onChange={(e) =>
+                                    void handlePaymentStatusChange(
+                                      r,
+                                      e.target.value as PaymentStatus
+                                    )
+                                  }
+                                  className={`px-2 py-1 text-xs font-medium rounded-md border bg-white transition-colors cursor-pointer disabled:opacity-60 focus:outline-none focus:ring-2 ${
+                                    ps === 'paid'
+                                      ? 'border-emerald-300 text-emerald-700 focus:ring-emerald-100'
+                                      : 'border-amber-300 text-amber-700 focus:ring-amber-100'
+                                  }`}
+                                >
+                                  <option value="pending">Pending</option>
+                                  <option value="paid">Paid</option>
+                                </select>
+                              );
+                            })()}
                           </td>
                           <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
@@ -1980,42 +2120,30 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       )}
 
       {/* Registration Delete Confirmation */}
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              Delete registration entry?
-            </h2>
-            <p className="text-sm text-slate-600">
-              This will permanently remove Bill No.{' '}
-              <span className="font-mono font-medium">{deleteTarget.billNo}</span> for{' '}
-              {deleteTarget.branchName}.
-            </p>
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleting}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmDelete()}
-                disabled={deleting}
-                className="px-4 py-2 text-xs font-medium text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
-              >
-                {deleting ? 'Deleting...' : 'Delete Entry'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <DeleteConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete bill entry?"
+        description="Are you sure you want to permanently remove this bill from the ledger?"
+        details={
+          deleteTarget
+            ? [
+                { label: 'Bill No.', value: deleteTarget.billNo, mono: true },
+                { label: 'Branch', value: `${deleteTarget.branchCode} · ${deleteTarget.branchName}` },
+                { label: 'District', value: deleteTarget.district },
+                { label: 'Total Value', value: formatCurrency(deleteTarget.totalValue), mono: true },
+                {
+                  label: 'Payment Status',
+                  value: getPaymentStatus(deleteTarget) === 'paid' ? 'Paid' : 'Pending',
+                },
+              ]
+            : []
+        }
+        warningNote="This permanently deletes the invoice and releases its Bill No. lock. This action cannot be undone."
+        confirmLabel="Delete Bill"
+        loading={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
 
       {/* Reset User Password Modal */}
       {resetPassTarget && (
@@ -2078,80 +2206,55 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       )}
 
       {/* Delete User Confirmation */}
-      {deleteUserTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              Delete user account?
-            </h2>
-            <p className="text-sm text-slate-600">
-              Remove user{' '}
-              <span className="font-mono font-medium">{deleteUserTarget.username}</span> (
-              {deleteUserTarget.displayName})? They will no longer be able to sign in.
-            </p>
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setDeleteUserTarget(null)}
-                disabled={deletingUser}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmDeleteUser()}
-                disabled={deletingUser}
-                className="px-4 py-2 text-xs font-medium text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
-              >
-                {deletingUser ? 'Deleting...' : 'Delete User'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <DeleteConfirmDialog
+        open={Boolean(deleteUserTarget)}
+        title="Delete user account?"
+        description="Are you sure you want to remove this operator account? They will no longer be able to sign in."
+        details={
+          deleteUserTarget
+            ? [
+                { label: 'Username', value: deleteUserTarget.username, mono: true },
+                { label: 'Full Name', value: deleteUserTarget.displayName },
+                ...(deleteUserTarget.district
+                  ? [{ label: 'District', value: deleteUserTarget.district }]
+                  : []),
+                ...(deleteUserTarget.branchCode
+                  ? [{ label: 'Default Branch', value: deleteUserTarget.branchCode, mono: true }]
+                  : []),
+              ]
+            : []
+        }
+        warningNote="Previously submitted bills under this user remain in the ledger. This action cannot be undone."
+        confirmLabel="Delete User"
+        loading={deletingUser}
+        errorMessage={deleteUserError}
+        onCancel={() => {
+          setDeleteUserError(null);
+          setDeleteUserTarget(null);
+        }}
+        onConfirm={() => void handleConfirmDeleteUser()}
+      />
 
       {/* Delete Branch Confirmation */}
-      {deleteBranchTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              Delete branch code?
-            </h2>
-            <p className="text-sm text-slate-600">
-              Remove branch{' '}
-              <span className="font-mono font-medium">{deleteBranchTarget.branchCode}</span> (
-              {deleteBranchTarget.branchName}, {deleteBranchTarget.district})? Existing registrations will not be affected.
-            </p>
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setDeleteBranchTarget(null)}
-                disabled={deletingBranch}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmDeleteBranch()}
-                disabled={deletingBranch}
-                className="px-4 py-2 text-xs font-medium text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
-              >
-                {deletingBranch ? 'Deleting...' : 'Delete Branch'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <DeleteConfirmDialog
+        open={Boolean(deleteBranchTarget)}
+        title="Delete branch code?"
+        description="Are you sure you want to remove this branch mapping from the directory?"
+        details={
+          deleteBranchTarget
+            ? [
+                { label: 'Branch Code', value: deleteBranchTarget.branchCode, mono: true },
+                { label: 'Branch Name', value: deleteBranchTarget.branchName },
+                { label: 'District', value: deleteBranchTarget.district },
+              ]
+            : []
+        }
+        warningNote="Existing bills and invoices will not be affected. This action cannot be undone."
+        confirmLabel="Delete Branch"
+        loading={deletingBranch}
+        onCancel={() => setDeleteBranchTarget(null)}
+        onConfirm={() => void handleConfirmDeleteBranch()}
+      />
     </div>
   );
 }
