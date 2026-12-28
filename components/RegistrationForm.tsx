@@ -300,6 +300,8 @@ export function RegistrationForm({
       submittedByName: submittedByName.slice(0, 120),
       status: 'submitted' as const,
       paymentStatus: 'pending' as const,
+      paidAmount: 0,
+      remainingAmount: calculation.totalValue,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };

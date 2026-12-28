@@ -77,6 +77,9 @@ service cloud.firestore {
         'submittedByName',
         'status',
         'paymentStatus',
+        'paidAmount',
+        'remainingAmount',
+        'lastPaymentDate',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -100,7 +103,17 @@ service cloud.firestore {
       data.submittedByUsername is string && data.submittedByUsername.size() >= 1 && data.submittedByUsername.size() <= 64 && data.submittedByUsername.matches('^[a-zA-Z0-9_.\\-]+$') &&
       data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 120 &&
       data.status is string && data.status in ['submitted', 'verified', 'archived'] &&
-      (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus in ['pending', 'paid'])) &&
+      (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus in ['pending', 'partial', 'paid'])) &&
+      (
+        (!('paidAmount' in data) && !('remainingAmount' in data)) ||
+        (
+          'paidAmount' in data && 'remainingAmount' in data &&
+          isValidMoney(data.paidAmount, 40000000000) &&
+          isValidMoney(data.remainingAmount, 40000000000) &&
+          math.abs((data.paidAmount + data.remainingAmount) - data.totalValue) <= 0.02
+        )
+      ) &&
+      (!('lastPaymentDate' in data) || (data.lastPaymentDate is string && data.lastPaymentDate.size() == 10 && data.lastPaymentDate.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -161,6 +174,34 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSettlement(data) {
+      return data.keys().hasAll([
+        'amount',
+        'paidDate',
+        'paymentMode',
+        'referenceNo',
+        'note',
+        'recordedBy',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'amount',
+        'paidDate',
+        'paymentMode',
+        'referenceNo',
+        'note',
+        'recordedBy',
+        'createdAt'
+      ]) &&
+      (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 40000000000 &&
+      data.paidDate is string && data.paidDate.size() == 10 && data.paidDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      data.paymentMode is string && data.paymentMode in ['bank', 'upi', 'cheque', 'cash', 'other'] &&
+      data.referenceNo is string && data.referenceNo.size() <= 64 &&
+      data.note is string && data.note.size() <= 250 &&
+      data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 64 && data.recordedBy.matches('^[a-zA-Z0-9_.\\-]+$') &&
+      data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection: /registrations/{registrationId}
     // -------------------------------------------------------------------------
@@ -201,10 +242,30 @@ service cloud.firestore {
           'totalValue',
           'status',
           'paymentStatus',
+          'paidAmount',
+          'remainingAmount',
+          'lastPaymentDate',
           'updatedAt'
         ]);
 
       allow delete: if isValidId(registrationId);
+
+      // Subcollection: /registrations/{registrationId}/settlements/{settlementId}
+      match /settlements/{settlementId} {
+        allow get: if isValidId(registrationId) && isValidId(settlementId);
+
+        allow list: if isValidId(registrationId) && request.query.limit != null && request.query.limit <= 50;
+
+        allow create: if isValidId(registrationId) &&
+          isValidId(settlementId) &&
+          isValidSettlement(incoming()) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/registrations/$(registrationId));
+
+        allow update: if false;
+
+        allow delete: if isValidId(registrationId) && isValidId(settlementId);
+      }
     }
 
     // -------------------------------------------------------------------------

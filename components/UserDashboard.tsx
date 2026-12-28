@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   FilePlus2,
+  IndianRupee,
   LogIn,
   LogOut,
   Pencil,
@@ -28,10 +29,12 @@ import { RAJASTHAN_DISTRICTS } from '@/lib/rajasthanDistricts';
 import {
   exportRegistrationsToCsv,
   formatCurrency,
+  getBillSettlement,
   getPaymentStatus,
   type RegistrationRecord,
   type RegistrationStatus,
 } from '@/lib/registrationSchema';
+import { BillSettlementModal } from '@/components/BillSettlementModal';
 import { RegistrationModal } from '@/components/RegistrationModal';
 import { TablePagination } from '@/components/TablePagination';
 import { useAsyncError } from '@/hooks/use-async-error';
@@ -70,6 +73,7 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
     record: RegistrationRecord;
     mode: 'view' | 'edit';
   } | null>(null);
+  const [settlementTarget, setSettlementTarget] = useState<RegistrationRecord | null>(null);
 
   const username = currentUser?.username ?? null;
   const loading = refreshing || (isUserAuthenticated && Boolean(username) && !hasLoaded);
@@ -206,16 +210,32 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
     let taxable = 0;
     let gst = 0;
     let total = 0;
+    let totalPaid = 0;
+    let totalRemaining = 0;
+    let paidCount = 0;
+    let partialCount = 0;
+    let pendingCount = 0;
     for (const r of filteredRecords) {
+      const settlement = getBillSettlement(r);
       taxable += r.taxableValue || 0;
       gst += (r.cgst || 0) + (r.sgst || 0) + (r.igst || 0);
       total += r.totalValue || 0;
+      totalPaid += settlement.paidAmount;
+      totalRemaining += settlement.remainingAmount;
+      if (settlement.paymentStatus === 'paid') paidCount += 1;
+      else if (settlement.paymentStatus === 'partial') partialCount += 1;
+      else pendingCount += 1;
     }
     return {
       count: filteredRecords.length,
       taxable,
       gst,
       total,
+      totalPaid,
+      totalRemaining,
+      paidCount,
+      partialCount,
+      pendingCount,
     };
   }, [filteredRecords]);
 
@@ -381,35 +401,72 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
       {/* KPI Strip */}
       <section
         aria-label="User summary metrics"
-        className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
+        className="bg-white border border-slate-200 rounded-xl overflow-hidden"
       >
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500">Submitted Entries</p>
-          <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {kpis.count}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Showing filtered entries</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+          <div className="p-5">
+            <p className="text-xs font-medium text-slate-500">Submitted Entries</p>
+            <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+              {kpis.count}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">Showing filtered entries</p>
+          </div>
+          <div className="p-5">
+            <p className="text-xs font-medium text-slate-500">Total Taxable Value</p>
+            <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+              {formatCurrency(kpis.taxable)}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">Base invoice amount</p>
+          </div>
+          <div className="p-5">
+            <p className="text-xs font-medium text-slate-500">Total GST</p>
+            <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
+              {formatCurrency(kpis.gst)}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">CGST + SGST + IGST</p>
+          </div>
+          <div className="p-5">
+            <p className="text-xs font-medium text-slate-500">Grand Total Value</p>
+            <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-blue-700">
+              {formatCurrency(kpis.total)}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">Taxable + GST total</p>
+          </div>
         </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500">Total Taxable Value</p>
-          <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {formatCurrency(kpis.taxable)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Base invoice amount</p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500">Total GST</p>
-          <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {formatCurrency(kpis.gst)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">CGST + SGST + IGST</p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-slate-500">Grand Total Value</p>
-          <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-blue-700">
-            {formatCurrency(kpis.total)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Taxable + GST total</p>
+        <div className="border-t border-slate-200 bg-slate-50/60 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+          <div className="px-5 py-3 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+              <span className="text-xs font-medium text-slate-700">
+                Total Paid ({kpis.paidCount} settled)
+              </span>
+            </div>
+            <span className="text-sm font-mono font-semibold tabular-nums text-emerald-700">
+              {formatCurrency(kpis.totalPaid)}
+            </span>
+          </div>
+          <div className="px-5 py-3 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
+              <span className="text-xs font-medium text-slate-700">
+                Partial Bills
+              </span>
+            </div>
+            <span className="text-sm font-mono font-semibold tabular-nums text-blue-700">
+              {kpis.partialCount}
+            </span>
+          </div>
+          <div className="px-5 py-3 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+              <span className="text-xs font-medium text-slate-700">
+                Remaining Due ({kpis.pendingCount} pending)
+              </span>
+            </div>
+            <span className="text-sm font-mono font-semibold tabular-nums text-amber-700">
+              {formatCurrency(kpis.totalRemaining)}
+            </span>
+          </div>
         </div>
       </section>
 
@@ -522,6 +579,8 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">SGST</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">IGST</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">Total Value</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">Paid</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">Remaining</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Status</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Payment</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">Actions</th>
@@ -566,6 +625,18 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
                     <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                       {formatCurrency(r.totalValue)}
                     </td>
+                    <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                      {formatCurrency(getBillSettlement(r).paidAmount)}
+                    </td>
+                    <td
+                      className={`py-2.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap ${
+                        getBillSettlement(r).remainingAmount > 0.01
+                          ? 'text-amber-700 font-medium'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {formatCurrency(getBillSettlement(r).remainingAmount)}
+                    </td>
                     <td className="py-2.5 px-3.5 whitespace-nowrap capitalize font-medium">
                       <span
                         className={
@@ -584,6 +655,8 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
                         className={
                           getPaymentStatus(r) === 'paid'
                             ? 'text-emerald-700'
+                            : getPaymentStatus(r) === 'partial'
+                            ? 'text-blue-700'
                             : 'text-amber-700'
                         }
                       >
@@ -599,6 +672,14 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
                           className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
                         >
                           <Eye className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSettlementTarget(r)}
+                          title="View payment settlement history"
+                          className="p-1.5 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                        >
+                          <IndianRupee className="w-4 h-4" />
                         </button>
                         {r.status === 'submitted' && (
                           <button
@@ -637,6 +718,16 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
           canChangeStatus={false}
           onClose={() => setModalState(null)}
           onSaved={() => void fetchUserSubmissions()}
+        />
+      )}
+
+      {settlementTarget && (
+        <BillSettlementModal
+          record={settlementTarget}
+          canEdit={false}
+          recordedBy={currentUser.username}
+          onClose={() => setSettlementTarget(null)}
+          onSettled={() => {}}
         />
       )}
     </div>

@@ -18,12 +18,14 @@ import {
   calculateTaxBreakdown,
   FIELD_CONSTRAINTS,
   formatCurrency,
+  getBillSettlement,
   GST_RATE_PRESETS,
   getPaymentStatus,
   type PaymentStatus,
   type RegistrationFormState,
   type RegistrationRecord,
   type RegistrationStatus,
+  roundCurrency,
   type TaxMode,
   validateRegistrationForm,
 } from '@/lib/registrationSchema';
@@ -146,7 +148,38 @@ export function RegistrationModal({
 
       if (canChangeStatus) {
         updates.status = status;
-        updates.paymentStatus = paymentStatus;
+        const currentSummary = getBillSettlement(record);
+        const nextTotal = calculation.totalValue;
+        let nextPaid = currentSummary.paidAmount;
+        if (paymentStatus === 'paid') {
+          nextPaid = nextTotal;
+        } else if (paymentStatus === 'pending') {
+          nextPaid = 0;
+        } else {
+          nextPaid = roundCurrency(Math.min(nextTotal, Math.max(0, currentSummary.paidAmount)));
+        }
+        const nextRemaining = roundCurrency(Math.max(0, nextTotal - nextPaid));
+        const derivedStatus: PaymentStatus =
+          nextTotal === 0
+            ? paymentStatus
+            : nextRemaining <= 0.01
+            ? 'paid'
+            : nextPaid > 0.01
+            ? 'partial'
+            : 'pending';
+        updates.paymentStatus = derivedStatus;
+        updates.paidAmount = derivedStatus === 'paid' ? nextTotal : nextPaid;
+        updates.remainingAmount = derivedStatus === 'paid' ? 0 : nextRemaining;
+      } else if (
+        typeof record.paidAmount === 'number' ||
+        typeof record.remainingAmount === 'number'
+      ) {
+        const currentSummary = getBillSettlement(record);
+        const nextTotal = calculation.totalValue;
+        const nextPaid = roundCurrency(Math.min(nextTotal, Math.max(0, currentSummary.paidAmount)));
+        const nextRemaining = roundCurrency(Math.max(0, nextTotal - nextPaid));
+        updates.paidAmount = nextPaid;
+        updates.remainingAmount = nextRemaining;
       }
 
       const oldBillKey = billLockDocId(record.billNo);
@@ -258,12 +291,40 @@ export function RegistrationModal({
                   className={`mt-0.5 font-medium capitalize ${
                     getPaymentStatus(record) === 'paid'
                       ? 'text-emerald-700'
+                      : getPaymentStatus(record) === 'partial'
+                      ? 'text-blue-700'
                       : 'text-amber-700'
                   }`}
                 >
                   {getPaymentStatus(record)}
                 </p>
               </div>
+              <div>
+                <p className="text-xs text-slate-500">Paid / Settled</p>
+                <p className="mt-0.5 font-mono tabular-nums font-medium text-emerald-700">
+                  {formatCurrency(getBillSettlement(record).paidAmount)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Remaining Due</p>
+                <p
+                  className={`mt-0.5 font-mono tabular-nums font-medium ${
+                    getBillSettlement(record).remainingAmount > 0.01
+                      ? 'text-amber-700'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {formatCurrency(getBillSettlement(record).remainingAmount)}
+                </p>
+              </div>
+              {record.lastPaymentDate && (
+                <div>
+                  <p className="text-xs text-slate-500">Last Payment Date</p>
+                  <p className="mt-0.5 font-mono tabular-nums text-slate-900">
+                    {record.lastPaymentDate}
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="pt-4 border-t border-slate-200">
@@ -439,6 +500,7 @@ export function RegistrationModal({
                       className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
                     >
                       <option value="pending">Pending</option>
+                      <option value="partial">Partial</option>
                       <option value="paid">Paid</option>
                     </select>
                   </div>

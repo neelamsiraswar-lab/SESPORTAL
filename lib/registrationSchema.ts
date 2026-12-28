@@ -3,10 +3,89 @@ import { isValidRajasthanDistrict } from '@/lib/rajasthanDistricts';
 
 export type TaxMode = 'intra' | 'inter' | 'manual';
 export type RegistrationStatus = 'submitted' | 'verified' | 'archived';
-export type PaymentStatus = 'pending' | 'paid';
+export type PaymentStatus = 'pending' | 'partial' | 'paid';
+export type SettlementPaymentMode = 'bank' | 'upi' | 'cheque' | 'cash' | 'other';
 
-export function getPaymentStatus(record: { paymentStatus?: PaymentStatus | null }): PaymentStatus {
-  return record.paymentStatus === 'paid' ? 'paid' : 'pending';
+export const SETTLEMENT_MODE_LABELS: Record<SettlementPaymentMode, string> = {
+  bank: 'Bank Transfer / NEFT / RTGS',
+  upi: 'UPI',
+  cheque: 'Cheque',
+  cash: 'Cash',
+  other: 'Other',
+};
+
+export interface BillSettlementRecord {
+  id: string;
+  amount: number;
+  paidDate: string;
+  paymentMode: SettlementPaymentMode;
+  referenceNo: string;
+  note: string;
+  recordedBy: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface BillSettlementSummary {
+  totalValue: number;
+  paidAmount: number;
+  remainingAmount: number;
+  paymentStatus: PaymentStatus;
+  progressPercent: number;
+}
+
+export function getBillSettlement(record: {
+  totalValue?: number | null;
+  paidAmount?: number | null;
+  remainingAmount?: number | null;
+  paymentStatus?: PaymentStatus | null;
+}): BillSettlementSummary {
+  const rawTotal = Number(record.totalValue ?? 0);
+  const totalValue = Number.isFinite(rawTotal) && rawTotal >= 0 ? roundCurrency(rawTotal) : 0;
+
+  let paidAmount = 0;
+  if (typeof record.paidAmount === 'number' && Number.isFinite(record.paidAmount)) {
+    paidAmount = roundCurrency(Math.min(totalValue, Math.max(0, record.paidAmount)));
+  } else if (record.paymentStatus === 'paid') {
+    paidAmount = totalValue;
+  } else if (
+    typeof record.remainingAmount === 'number' &&
+    Number.isFinite(record.remainingAmount)
+  ) {
+    paidAmount = roundCurrency(Math.min(totalValue, Math.max(0, totalValue - record.remainingAmount)));
+  }
+
+  const remainingAmount = roundCurrency(Math.max(0, totalValue - paidAmount));
+
+  let paymentStatus: PaymentStatus = 'pending';
+  if (totalValue === 0) {
+    paymentStatus = record.paymentStatus === 'paid' ? 'paid' : 'pending';
+  } else if (remainingAmount <= 0.01) {
+    paymentStatus = 'paid';
+  } else if (paidAmount > 0.01) {
+    paymentStatus = 'partial';
+  } else {
+    paymentStatus = 'pending';
+  }
+
+  const progressPercent =
+    totalValue > 0 ? Math.min(100, Math.round((paidAmount / totalValue) * 100)) : paymentStatus === 'paid' ? 100 : 0;
+
+  return {
+    totalValue,
+    paidAmount: paymentStatus === 'paid' ? totalValue : paidAmount,
+    remainingAmount: paymentStatus === 'paid' ? 0 : remainingAmount,
+    paymentStatus,
+    progressPercent,
+  };
+}
+
+export function getPaymentStatus(record: {
+  totalValue?: number | null;
+  paidAmount?: number | null;
+  remainingAmount?: number | null;
+  paymentStatus?: PaymentStatus | null;
+}): PaymentStatus {
+  return getBillSettlement(record).paymentStatus;
 }
 
 /**
@@ -92,6 +171,9 @@ export interface RegistrationRecord {
   submittedByName: string;
   status: RegistrationStatus;
   paymentStatus?: PaymentStatus;
+  paidAmount?: number;
+  remainingAmount?: number;
+  lastPaymentDate?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -329,30 +411,39 @@ export function exportRegistrationsToCsv(records: RegistrationRecord[], filename
     'TOTAL VALUE',
     'STATUS',
     'PAYMENT STATUS',
+    'PAID AMOUNT',
+    'REMAINING AMOUNT',
+    'LAST PAYMENT DATE',
     'SUBMITTED BY',
   ];
 
-  const rows = records.map((r, index) => [
-    String(index + 1),
-    r.district,
-    r.branchCode,
-    r.rbo || '',
-    r.branchName,
-    r.billNo,
-    r.invoiceDate,
-    r.challanDate,
-    r.work,
-    r.taxMode.toUpperCase(),
-    r.gstRate.toFixed(2),
-    r.taxableValue.toFixed(2),
-    r.cgst.toFixed(2),
-    r.sgst.toFixed(2),
-    r.igst.toFixed(2),
-    r.totalValue.toFixed(2),
-    r.status.toUpperCase(),
-    getPaymentStatus(r).toUpperCase(),
-    r.submittedByUsername || 'guest',
-  ]);
+  const rows = records.map((r, index) => {
+    const settlement = getBillSettlement(r);
+    return [
+      String(index + 1),
+      r.district,
+      r.branchCode,
+      r.rbo || '',
+      r.branchName,
+      r.billNo,
+      r.invoiceDate,
+      r.challanDate,
+      r.work,
+      r.taxMode.toUpperCase(),
+      r.gstRate.toFixed(2),
+      r.taxableValue.toFixed(2),
+      r.cgst.toFixed(2),
+      r.sgst.toFixed(2),
+      r.igst.toFixed(2),
+      r.totalValue.toFixed(2),
+      r.status.toUpperCase(),
+      settlement.paymentStatus.toUpperCase(),
+      settlement.paidAmount.toFixed(2),
+      settlement.remainingAmount.toFixed(2),
+      r.lastPaymentDate || '',
+      r.submittedByUsername || 'guest',
+    ];
+  });
 
   const csvContent = [
     headers.map(escapeCsvCell).join(','),

@@ -107,8 +107,23 @@
         },
         "paymentStatus": {
           "type": "string",
-          "enum": ["pending", "paid"],
-          "description": "Bill payment status managed by Admin (pending or paid)."
+          "enum": ["pending", "partial", "paid"],
+          "description": "Bill payment settlement status (pending, partial, or paid)."
+        },
+        "paidAmount": {
+          "type": "number",
+          "description": "Total amount paid/settled against the bill (INR)."
+        },
+        "remainingAmount": {
+          "type": "number",
+          "description": "Remaining balance due (totalValue - paidAmount)."
+        },
+        "lastPaymentDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Date of most recent settlement payment in YYYY-MM-DD format."
         },
         "createdAt": {
           "type": "string",
@@ -283,6 +298,52 @@
         }
       },
       "required": ["branchCode", "branchName", "district", "createdAt", "updatedAt"]
+    },
+    "BillSettlement": {
+      "title": "BillSettlement",
+      "description": "Individual payment settlement entry recorded against a registration bill.",
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "number",
+          "description": "Amount paid in this settlement transaction (INR, > 0)."
+        },
+        "paidDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Payment date in YYYY-MM-DD format."
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["bank", "upi", "cheque", "cash", "other"],
+          "description": "Mode of payment used for settlement."
+        },
+        "referenceNo": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional UTR, cheque number, or transaction reference."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 250,
+          "description": "Optional remarks for this settlement entry."
+        },
+        "recordedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$",
+          "description": "Admin username that recorded this settlement."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the settlement was recorded."
+        }
+      },
+      "required": ["amount", "paidDate", "paymentMode", "referenceNo", "note", "recordedBy", "createdAt"]
     }
   },
   "firestore": {
@@ -291,6 +352,12 @@
         "$ref": "#/entities/Registration"
       },
       "description": "Stores branch work bill registrations with automatic GST calculations."
+    },
+    "/registrations/{registrationId}/settlements/{settlementId}": {
+      "schema": {
+        "$ref": "#/entities/BillSettlement"
+      },
+      "description": "Stores individual payment settlement transactions for a bill."
     },
     "/users/{userId}": {
       "schema": {

@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   FilePlus2,
+  IndianRupee,
   KeyRound,
   Lock,
   LogOut,
@@ -59,11 +60,14 @@ import {
   exportRegistrationsToCsv,
   FIELD_CONSTRAINTS,
   formatCurrency,
+  getBillSettlement,
   getPaymentStatus,
   type PaymentStatus,
   type RegistrationRecord,
   type RegistrationStatus,
+  roundCurrency,
 } from '@/lib/registrationSchema';
+import { BillSettlementModal, type SettlementPatch } from '@/components/BillSettlementModal';
 import { RegistrationModal } from '@/components/RegistrationModal';
 import { DeleteConfirmDialog } from '@/components/DeleteConfirmDialog';
 import { TablePagination } from '@/components/TablePagination';
@@ -126,6 +130,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     record: RegistrationRecord;
     mode: 'view' | 'edit';
   } | null>(null);
+  const [settlementTarget, setSettlementTarget] = useState<RegistrationRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RegistrationRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -931,22 +936,26 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     let igst = 0;
     let total = 0;
     let paidCount = 0;
-    let paidTotal = 0;
+    let totalPaidAmount = 0;
+    let partialCount = 0;
     let pendingCount = 0;
-    let pendingTotal = 0;
+    let totalRemainingAmount = 0;
     for (const r of filteredRecords) {
       const rowTotal = r.totalValue || 0;
+      const settlement = getBillSettlement(r);
       taxable += r.taxableValue || 0;
       cgst += r.cgst || 0;
       sgst += r.sgst || 0;
       igst += r.igst || 0;
       total += rowTotal;
-      if (getPaymentStatus(r) === 'paid') {
+      totalPaidAmount += settlement.paidAmount;
+      totalRemainingAmount += settlement.remainingAmount;
+      if (settlement.paymentStatus === 'paid') {
         paidCount += 1;
-        paidTotal += rowTotal;
+      } else if (settlement.paymentStatus === 'partial') {
+        partialCount += 1;
       } else {
         pendingCount += 1;
-        pendingTotal += rowTotal;
       }
     }
     return {
@@ -955,9 +964,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       totalGst: cgst + sgst + igst,
       total,
       paidCount,
-      paidTotal,
+      totalPaidAmount: roundCurrency(totalPaidAmount),
+      partialCount,
       pendingCount,
-      pendingTotal,
+      totalRemainingAmount: roundCurrency(totalRemainingAmount),
     };
   }, [filteredRecords]);
 
@@ -982,23 +992,57 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     }
   };
 
+  const applySettlementPatch = (recordId: string, patch: SettlementPatch) => {
+    setRecords((prev) =>
+      prev.map((item) =>
+        item.id === recordId
+          ? {
+              ...item,
+              paidAmount: patch.paidAmount,
+              remainingAmount: patch.remainingAmount,
+              paymentStatus: patch.paymentStatus,
+              ...(patch.lastPaymentDate ? { lastPaymentDate: patch.lastPaymentDate } : {}),
+            }
+          : item
+      )
+    );
+  };
+
   const handlePaymentStatusChange = async (
     record: RegistrationRecord,
     nextStatus: PaymentStatus
   ) => {
-    if (getPaymentStatus(record) === nextStatus) return;
+    if (nextStatus === 'partial') {
+      setSettlementTarget(record);
+      return;
+    }
+    const current = getBillSettlement(record);
+    if (current.paymentStatus === nextStatus) return;
     setUpdatingPaymentId(record.id);
     const docPath = `registrations/${record.id}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const patch: SettlementPatch =
+      nextStatus === 'paid'
+        ? {
+            paidAmount: current.totalValue,
+            remainingAmount: 0,
+            paymentStatus: 'paid',
+            lastPaymentDate: today,
+          }
+        : {
+            paidAmount: 0,
+            remainingAmount: current.totalValue,
+            paymentStatus: 'pending',
+          };
     try {
       await updateDoc(doc(db, 'registrations', record.id), {
-        paymentStatus: nextStatus,
+        paymentStatus: patch.paymentStatus,
+        paidAmount: patch.paidAmount,
+        remainingAmount: patch.remainingAmount,
+        ...(nextStatus === 'paid' ? { lastPaymentDate: today } : {}),
         updatedAt: serverTimestamp(),
       });
-      setRecords((prev) =>
-        prev.map((item) =>
-          item.id === record.id ? { ...item, paymentStatus: nextStatus } : item
-        )
-      );
+      applySettlementPatch(record.id, patch);
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.UPDATE, docPath);
@@ -1016,6 +1060,14 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     const docPath = `registrations/${deleteTarget.id}`;
     try {
       const batch = writeBatch(db);
+      try {
+        const settlementsSnap = await getDocs(
+          query(collection(db, `registrations/${deleteTarget.id}/settlements`), limit(50))
+        );
+        settlementsSnap.docs.forEach((sDoc) => batch.delete(sDoc.ref));
+      } catch {
+        // Proceed with deleting registration even if no settlements exist
+      }
       batch.delete(doc(db, 'registrations', deleteTarget.id));
       if (deleteTarget.billNo?.trim()) {
         batch.delete(doc(db, 'billNumbers', billLockDocId(deleteTarget.billNo)));
@@ -1298,27 +1350,38 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 <p className="mt-1 text-xs text-slate-500">Taxable + GST total</p>
               </div>
             </div>
-            <div className="border-t border-slate-200 bg-slate-50/60 grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+            <div className="border-t border-slate-200 bg-slate-50/60 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
               <div className="px-5 py-3 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
                   <span className="text-xs font-medium text-slate-700">
-                    Paid Bills ({kpis.paidCount})
+                    Total Paid ({kpis.paidCount} settled)
                   </span>
                 </div>
                 <span className="text-sm font-mono font-semibold tabular-nums text-emerald-700">
-                  {formatCurrency(kpis.paidTotal)}
+                  {formatCurrency(kpis.totalPaidAmount)}
+                </span>
+              </div>
+              <div className="px-5 py-3 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
+                  <span className="text-xs font-medium text-slate-700">
+                    Partial Settlements
+                  </span>
+                </div>
+                <span className="text-sm font-mono font-semibold tabular-nums text-blue-700">
+                  {kpis.partialCount}
                 </span>
               </div>
               <div className="px-5 py-3 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
                   <span className="text-xs font-medium text-slate-700">
-                    Pending Bills ({kpis.pendingCount})
+                    Remaining Due ({kpis.pendingCount} pending)
                   </span>
                 </div>
                 <span className="text-sm font-mono font-semibold tabular-nums text-amber-700">
-                  {formatCurrency(kpis.pendingTotal)}
+                  {formatCurrency(kpis.totalRemainingAmount)}
                 </span>
               </div>
             </div>
@@ -1429,7 +1492,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                   aria-label="Filter by bill payment status"
                   className="inline-flex items-center p-1 bg-slate-100 rounded-lg"
                 >
-                  {(['all', 'pending', 'paid'] as const).map((ps) => (
+                  {(['all', 'pending', 'partial', 'paid'] as const).map((ps) => (
                     <button
                       key={ps}
                       type="button"
@@ -1441,13 +1504,21 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                         paymentStatusFilter === ps
                           ? ps === 'paid'
                             ? 'bg-white text-emerald-700 shadow-xs'
+                            : ps === 'partial'
+                            ? 'bg-white text-blue-700 shadow-xs'
                             : ps === 'pending'
                             ? 'bg-white text-amber-700 shadow-xs'
                             : 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      {ps === 'all' ? 'All Payments' : ps === 'paid' ? 'Paid' : 'Pending'}
+                      {ps === 'all'
+                        ? 'All Payments'
+                        : ps === 'paid'
+                        ? 'Paid'
+                        : ps === 'partial'
+                        ? 'Partial'
+                        : 'Pending'}
                     </button>
                   ))}
                 </div>
@@ -1679,6 +1750,8 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                         <th className="py-3 px-3.5 text-right whitespace-nowrap">SGST</th>
                         <th className="py-3 px-3.5 text-right whitespace-nowrap">IGST</th>
                         <th className="py-3 px-3.5 text-right whitespace-nowrap">Total Value</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Paid</th>
+                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Remaining</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Submitted By</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Status</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Payment</th>
@@ -1737,6 +1810,30 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                           <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                             {formatCurrency(r.totalValue)}
                           </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setSettlementTarget(r)}
+                              title="Manage bill settlement"
+                              className="text-emerald-700 hover:underline cursor-pointer"
+                            >
+                              {formatCurrency(getBillSettlement(r).paidAmount)}
+                            </button>
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setSettlementTarget(r)}
+                              title="Manage bill settlement"
+                              className={`hover:underline cursor-pointer ${
+                                getBillSettlement(r).remainingAmount > 0.01
+                                  ? 'text-amber-700 font-medium'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {formatCurrency(getBillSettlement(r).remainingAmount)}
+                            </button>
+                          </td>
                           <td className="py-2.5 px-3.5 font-mono whitespace-nowrap text-slate-600">
                             {r.submittedByUsername || 'guest'}
                           </td>
@@ -1771,10 +1868,13 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                                   className={`px-2 py-1 text-xs font-medium rounded-md border bg-white transition-colors cursor-pointer disabled:opacity-60 focus:outline-none focus:ring-2 ${
                                     ps === 'paid'
                                       ? 'border-emerald-300 text-emerald-700 focus:ring-emerald-100'
+                                      : ps === 'partial'
+                                      ? 'border-blue-300 text-blue-700 focus:ring-blue-100'
                                       : 'border-amber-300 text-amber-700 focus:ring-amber-100'
                                   }`}
                                 >
                                   <option value="pending">Pending</option>
+                                  <option value="partial">Partial...</option>
                                   <option value="paid">Paid</option>
                                 </select>
                               );
@@ -1782,6 +1882,14 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                           </td>
                           <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setSettlementTarget(r)}
+                                title="Settle bill / record payment"
+                                className="p-1.5 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                              >
+                                <IndianRupee className="w-4 h-4" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => setModalState({ record: r, mode: 'view' })}
@@ -2446,6 +2554,17 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         />
       )}
 
+      {/* Bill Settlement Modal */}
+      {settlementTarget && (
+        <BillSettlementModal
+          record={settlementTarget}
+          canEdit={true}
+          recordedBy={adminUsername || 'admin'}
+          onClose={() => setSettlementTarget(null)}
+          onSettled={applySettlementPatch}
+        />
+      )}
+
       {/* Registration Delete Confirmation */}
       <DeleteConfirmDialog
         open={Boolean(deleteTarget)}
@@ -2453,20 +2572,30 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         description="Are you sure you want to permanently remove this bill from the ledger?"
         details={
           deleteTarget
-            ? [
-                { label: 'Bill No.', value: deleteTarget.billNo, mono: true },
-                { label: 'Branch', value: `${deleteTarget.branchCode} · ${deleteTarget.branchName}` },
-                { label: 'District', value: deleteTarget.district },
-                ...(deleteTarget.rbo ? [{ label: 'RBO', value: deleteTarget.rbo }] : []),
-                { label: 'Total Value', value: formatCurrency(deleteTarget.totalValue), mono: true },
-                {
-                  label: 'Payment Status',
-                  value: getPaymentStatus(deleteTarget) === 'paid' ? 'Paid' : 'Pending',
-                },
-              ]
+            ? (() => {
+                const stl = getBillSettlement(deleteTarget);
+                return [
+                  { label: 'Bill No.', value: deleteTarget.billNo, mono: true },
+                  { label: 'Branch', value: `${deleteTarget.branchCode} · ${deleteTarget.branchName}` },
+                  { label: 'District', value: deleteTarget.district },
+                  ...(deleteTarget.rbo ? [{ label: 'RBO', value: deleteTarget.rbo }] : []),
+                  { label: 'Total Value', value: formatCurrency(deleteTarget.totalValue), mono: true },
+                  { label: 'Paid', value: formatCurrency(stl.paidAmount), mono: true },
+                  { label: 'Remaining', value: formatCurrency(stl.remainingAmount), mono: true },
+                  {
+                    label: 'Payment Status',
+                    value:
+                      stl.paymentStatus === 'paid'
+                        ? 'Paid'
+                        : stl.paymentStatus === 'partial'
+                        ? 'Partial'
+                        : 'Pending',
+                  },
+                ];
+              })()
             : []
         }
-        warningNote="This permanently deletes the invoice and releases its Bill No. lock. This action cannot be undone."
+        warningNote="This permanently deletes the invoice, its settlement history, and releases its Bill No. lock. This action cannot be undone."
         confirmLabel="Delete Bill"
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
