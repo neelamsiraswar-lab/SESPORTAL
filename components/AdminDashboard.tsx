@@ -65,7 +65,6 @@ import {
 } from '@/lib/registrationSchema';
 import { RegistrationModal } from '@/components/RegistrationModal';
 import { DeleteConfirmDialog } from '@/components/DeleteConfirmDialog';
-import { ChangeAdminPasswordModal } from '@/components/ChangeAdminPasswordModal';
 import { TablePagination } from '@/components/TablePagination';
 import { useAsyncError } from '@/hooks/use-async-error';
 
@@ -100,8 +99,6 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
 
   // Admin workspace section
   const [section, setSection] = useState<AdminSection>('registrations');
-  const [changePassOpen, setChangePassOpen] = useState(false);
-  const closeChangePass = useCallback(() => setChangePassOpen(false), []);
 
   // Ledger state
   const [records, setRecords] = useState<RegistrationRecord[]>([]);
@@ -1171,15 +1168,6 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           >
             <FilePlus2 className="w-3.5 h-3.5" />
             Add Invoice
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setChangePassOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            Change Password
           </button>
 
           <button
@@ -2343,12 +2331,6 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         loading={deletingBranch}
         onCancel={() => setDeleteBranchTarget(null)}
         onConfirm={() => void handleConfirmDeleteBranch()}
-      />
-
-      {/* Change Admin Password Modal */}
-      <ChangeAdminPasswordModal
-        open={changePassOpen}
-        onClose={closeChangePass}
       />
     </div>
   );

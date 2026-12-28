@@ -15,7 +15,6 @@ interface RateLimitEntry {
 interface GlobalAuthState {
   sessionSecret?: string;
   claimedAdmin?: ClaimedAdminStore;
-  adminTokenVersion?: number;
   loginAttempts?: Map<string, RateLimitEntry>;
 }
 
@@ -110,75 +109,11 @@ export function verifyAdminCredentials(username: string, password: string): bool
   return userOk && passOk;
 }
 
-function getAdminTokenVersion(): number {
-  const state = getGlobalAuthState();
-  if (typeof state.adminTokenVersion !== 'number') {
-    state.adminTokenVersion = 0;
-  }
-  return state.adminTokenVersion;
-}
-
-export function changeAdminPassword(
-  currentPassword: string,
-  newPassword: string
-): { ok: true; username: string } | { ok: false; error: string; status: number } {
-  if (isEnvAdminConfigured()) {
-    return {
-      ok: false,
-      status: 409,
-      error:
-        'Admin password is managed by environment secrets (ADMIN_PASSWORD). Update it in Settings → Secrets to change it permanently.',
-    };
-  }
-
-  const state = getGlobalAuthState();
-  const claimed = state.claimedAdmin;
-  if (!claimed) {
-    return {
-      ok: false,
-      status: 400,
-      error: 'Admin credentials have not been initialized yet.',
-    };
-  }
-
-  const currentOk = verifyPasswordWithSalt(
-    currentPassword,
-    claimed.salt,
-    claimed.passwordHashHex
-  );
-  if (!currentOk) {
-    return {
-      ok: false,
-      status: 401,
-      error: 'Current password is incorrect.',
-    };
-  }
-
-  if (timingSafeStringEqual(currentPassword, newPassword)) {
-    return {
-      ok: false,
-      status: 400,
-      error: 'New password must be different from your current password.',
-    };
-  }
-
-  const { salt, passwordHash } = hashPasswordWithSalt(newPassword);
-  state.claimedAdmin = {
-    username: claimed.username,
-    salt,
-    passwordHashHex: passwordHash,
-  };
-  state.adminTokenVersion = getAdminTokenVersion() + 1;
-
-  return { ok: true, username: claimed.username };
-}
-
 const TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 
 export interface SessionTokenPayload {
   sub: string;
   role: 'admin' | 'user';
-  ver?: number;
   userId?: string;
   displayName?: string;
   exp: number;
@@ -200,7 +135,7 @@ export function signSessionToken(
 }
 
 export function signAdminToken(username: string): string {
-  return signSessionToken({ sub: username, role: 'admin', ver: getAdminTokenVersion() });
+  return signSessionToken({ sub: username, role: 'admin' });
 }
 
 export function verifySessionToken(
@@ -233,9 +168,6 @@ export function verifySessionToken(
       typeof decoded.exp !== 'number' ||
       decoded.exp <= Date.now()
     ) {
-      return null;
-    }
-    if (decoded.role === 'admin' && decoded.ver !== getAdminTokenVersion()) {
       return null;
     }
     return decoded;
