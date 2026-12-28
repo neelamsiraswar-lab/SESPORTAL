@@ -52,6 +52,7 @@ export function RegistrationModal({
     district: record.district,
     branchCode: record.branchCode,
     branchName: record.branchName,
+    rbo: record.rbo || '',
     billNo: record.billNo,
     invoiceDate: record.invoiceDate,
     challanDate: record.challanDate,
@@ -128,6 +129,7 @@ export function RegistrationModal({
         district: form.district.trim().slice(0, FIELD_CONSTRAINTS.district.maxLength),
         branchCode: form.branchCode.trim().slice(0, FIELD_CONSTRAINTS.branchCode.maxLength),
         branchName: form.branchName.trim().slice(0, FIELD_CONSTRAINTS.branchName.maxLength),
+        rbo: form.rbo.trim().slice(0, FIELD_CONSTRAINTS.rbo.maxLength),
         billNo: cleanBillNo,
         invoiceDate: form.invoiceDate.trim(),
         challanDate: form.challanDate.trim(),
@@ -225,6 +227,10 @@ export function RegistrationModal({
               <div>
                 <p className="text-xs text-slate-500">Branch Code</p>
                 <p className="mt-0.5 font-mono font-medium text-slate-900">{record.branchCode}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">RBO</p>
+                <p className="mt-0.5 font-medium text-slate-900">{record.rbo || '—'}</p>
               </div>
               <div className="sm:col-span-2">
                 <p className="text-xs text-slate-500">Branch Name</p>
@@ -341,6 +347,7 @@ export function RegistrationModal({
                         ? {
                             branchName: matched.branchName,
                             district: matched.district,
+                            rbo: matched.rbo || '',
                           }
                         : {}),
                     }))
@@ -348,6 +355,18 @@ export function RegistrationModal({
                 />
                 {submitAttempted && errors.branchCode && (
                   <p className="mt-1 text-xs text-red-700">{errors.branchCode}</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">RBO</label>
+                <DistrictCombobox
+                  value={form.rbo}
+                  onChange={(nextRbo) => setForm((p) => ({ ...p, rbo: nextRbo }))}
+                  placeholder="Select RBO district..."
+                  hasError={Boolean(submitAttempted && errors.rbo)}
+                />
+                {submitAttempted && errors.rbo && (
+                  <p className="mt-1 text-xs text-red-700">{errors.rbo}</p>
                 )}
               </div>
               <div className="sm:col-span-2">

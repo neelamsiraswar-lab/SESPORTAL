@@ -25,6 +25,12 @@
           "maxLength": 150,
           "description": "Official branch name."
         },
+        "rbo": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9\\s\\-.,/&()]*$",
+          "description": "Regional Business Office (RBO) assigned to the branch/invoice."
+        },
         "billNo": {
           "type": "string",
           "minLength": 1,
@@ -258,6 +264,12 @@
           "maxLength": 100,
           "pattern": "^[a-zA-Z0-9\\s\\-.,/&()]+$",
           "description": "Assigned district of Rajasthan."
+        },
+        "rbo": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9\\s\\-.,/&()]*$",
+          "description": "Regional Business Office (RBO) name or code for auto-fill."
         },
         "createdAt": {
           "type": "string",

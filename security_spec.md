@@ -8,5 +8,6 @@
 5. **Bounded Queries**: List queries MUST specify a bounded `limit <= 200` on `/registrations` and `limit <= 100` on `/users`.
 6. **Server-Side Credential Verification**: Admin and User logins are verified exclusively on the server using `scrypt` / `timingSafeEqual` with rate limiting and HMAC-SHA256 Bearer tokens held only in memory.
 7. **Bill No. Uniqueness**: `/billNumbers/{billKey}` locks are immutable on update and enforced atomically in batches on registration creation, bill number update, and deletion so duplicate Bill Nos. are rejected.
-8. **Branch Master Directory**: `/branches/{branchId}` records enforce strict 5-field schema (`branchCode`, `branchName`, `district`, `createdAt`, `updatedAt`), immutable `branchCode` and `createdAt` on updates, and bounded `limit <= 200` list queries.
+8. **Branch Master Directory**: `/branches/{branchId}` records enforce strict schema (`branchCode`, `branchName`, `district`, optional `rbo`, `createdAt`, `updatedAt`), immutable `branchCode` and `createdAt` on updates, and bounded `limit <= 200` list queries.
 9. **Bill Payment Status**: `paymentStatus` on `/registrations/{registrationId}` is restricted strictly to `'pending'` or `'paid'`, MUST initialize to `'pending'` on creation, and can be updated between `'pending'` and `'paid'` via Admin Dashboard.
+10. **RBO Field**: Optional `rbo` on `/registrations/{registrationId}` and `/branches/{branchId}` is strictly validated as a string up to 100 characters matching `^[a-zA-Z0-9\s\-.,/&()]*$`, preserving backward compatibility with existing records.

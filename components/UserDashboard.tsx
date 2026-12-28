@@ -24,6 +24,7 @@ import {
 import { db } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 import { useAdminAuth } from '@/components/AdminAuthProvider';
+import { RAJASTHAN_DISTRICTS } from '@/lib/rajasthanDistricts';
 import {
   exportRegistrationsToCsv,
   formatCurrency,
@@ -61,6 +62,7 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
+  const [districtFilter, setDistrictFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | RegistrationStatus>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -170,19 +172,28 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
     }
   };
 
+  const districtFilterOptions = useMemo(() => {
+    const set = new Set<string>(RAJASTHAN_DISTRICTS);
+    records.forEach((r) => {
+      if (r.district) set.add(r.district);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [records]);
+
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
     return records.filter((r) => {
+      if (districtFilter !== 'all' && r.district !== districtFilter) return false;
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (q) {
-        const haystack = [r.district, r.branchCode, r.branchName, r.billNo, r.work]
+        const haystack = [r.district, r.branchCode, r.branchName, r.rbo || '', r.billNo, r.work]
           .join(' ')
           .toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
     });
-  }, [records, search, statusFilter]);
+  }, [records, search, districtFilter, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
@@ -403,19 +414,38 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
       </section>
 
       {/* Filter Toolbar */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="Filter by Bill No., District, Branch, RBO, or Work..."
+              className="w-full pl-10 pr-4 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
+
+          <select
+            aria-label="Filter by Rajasthan district"
+            value={districtFilter}
             onChange={(e) => {
-              setSearch(e.target.value);
+              setDistrictFilter(e.target.value);
               setCurrentPage(1);
             }}
-            placeholder="Filter by Bill No., District, Branch, or Work..."
-            className="w-full pl-10 pr-4 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
-          />
+            className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 sm:w-56"
+          >
+            <option value="all">All Districts (Rajasthan)</option>
+            {districtFilterOptions.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
@@ -481,6 +511,7 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
                   <th className="py-3 px-3.5 whitespace-nowrap">#</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">District</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Branch Code</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">RBO</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Branch Name</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Bill No.</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Invoice Date</th>
@@ -504,6 +535,9 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
                     </td>
                     <td className="py-2.5 px-3.5 whitespace-nowrap">{r.district}</td>
                     <td className="py-2.5 px-3.5 font-mono whitespace-nowrap">{r.branchCode}</td>
+                    <td className="py-2.5 px-3.5 max-w-[140px] truncate" title={r.rbo || ''}>
+                      {r.rbo || '—'}
+                    </td>
                     <td className="py-2.5 px-3.5 max-w-[160px] truncate" title={r.branchName}>
                       {r.branchName}
                     </td>

@@ -178,7 +178,7 @@ export function DistrictCombobox({
           role="listbox"
           className="absolute z-40 mt-1.5 w-full bg-white border border-slate-200 rounded-lg shadow-lg overflow-hidden"
         >
-          <div className="max-h-56 overflow-y-auto divide-y divide-slate-50">
+          <div className="max-h-72 overflow-y-auto divide-y divide-slate-50">
             {filteredDistricts.length === 0 ? (
               <div className="px-3.5 py-3 text-xs text-slate-500">
                 No matching Rajasthan district found.
@@ -218,7 +218,7 @@ export function DistrictCombobox({
             )}
           </div>
           <div className="px-3.5 py-1.5 bg-slate-50 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
-            <span>Rajasthan Districts</span>
+            <span>All Rajasthan Districts</span>
             <span className="font-mono tabular-nums">
               {filteredDistricts.length} / {RAJASTHAN_DISTRICTS.length}
             </span>

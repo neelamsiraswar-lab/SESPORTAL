@@ -105,6 +105,7 @@ export function RegistrationForm({
               branchCode: hit.branchCode,
               branchName: prev.branchName.trim() ? prev.branchName : hit.branchName,
               district: prev.district.trim() ? prev.district : hit.district,
+              rbo: prev.rbo.trim() ? prev.rbo : hit.rbo || '',
             }));
           }
         }
@@ -156,6 +157,7 @@ export function RegistrationForm({
         ? {
             branchName: matched.branchName,
             district: matched.district,
+            rbo: matched.rbo || '',
           }
         : {}),
     }));
@@ -178,6 +180,7 @@ export function RegistrationForm({
           branchCode: hit.branchCode,
           branchName: hit.branchName,
           district: hit.district,
+          rbo: hit.rbo || prev.rbo,
         }));
       }
     } catch {
@@ -233,7 +236,11 @@ export function RegistrationForm({
       })
     );
     if (defaultHit) {
-      setForm((prev) => ({ ...prev, branchName: defaultHit.branchName }));
+      setForm((prev) => ({
+        ...prev,
+        branchName: defaultHit.branchName,
+        rbo: defaultHit.rbo || '',
+      }));
     }
     setTouched({});
     setSubmitAttempted(false);
@@ -277,6 +284,7 @@ export function RegistrationForm({
       district: form.district.trim().slice(0, FIELD_CONSTRAINTS.district.maxLength),
       branchCode: form.branchCode.trim().slice(0, FIELD_CONSTRAINTS.branchCode.maxLength),
       branchName: form.branchName.trim().slice(0, FIELD_CONSTRAINTS.branchName.maxLength),
+      rbo: form.rbo.trim().slice(0, FIELD_CONSTRAINTS.rbo.maxLength),
       billNo: cleanBillNo,
       invoiceDate: form.invoiceDate.trim(),
       challanDate: form.challanDate.trim(),
@@ -334,6 +342,7 @@ export function RegistrationForm({
           branchCode: nextDefaultHit?.branchCode || nextDefaultCode,
         }),
         branchName: nextDefaultHit?.branchName || '',
+        rbo: nextDefaultHit?.rbo || '',
       });
       setTouched({});
       setSubmitAttempted(false);
@@ -363,6 +372,7 @@ export function RegistrationForm({
     !allErrors.district &&
     !allErrors.branchCode &&
     !allErrors.branchName &&
+    !allErrors.rbo &&
     !allErrors.billNo &&
     !duplicateBillNoError;
   const scheduleWorkReady =
@@ -497,7 +507,8 @@ export function RegistrationForm({
                   <p className="mt-1.5 text-xs text-emerald-700 flex items-center gap-1">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>
-                      Auto-filled: {matchedBranch.branchName} · {matchedBranch.district}
+                      Auto-filled: {matchedBranch.rbo ? `${matchedBranch.rbo} · ` : ''}
+                      {matchedBranch.branchName} · {matchedBranch.district}
                     </span>
                   </p>
                 )}
@@ -505,6 +516,30 @@ export function RegistrationForm({
                   <p className="mt-1.5 text-xs text-red-700 flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>{showError('branchCode')}</span>
+                  </p>
+                )}
+              </div>
+
+              {/* RBO */}
+              <div>
+                <label
+                  htmlFor="reg-rbo"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  RBO
+                </label>
+                <DistrictCombobox
+                  id="reg-rbo"
+                  value={form.rbo}
+                  onChange={(nextRbo) => handleFieldChange('rbo', nextRbo)}
+                  onBlur={() => handleBlur('rbo')}
+                  placeholder="Select RBO district..."
+                  hasError={Boolean(showError('rbo'))}
+                />
+                {showError('rbo') && (
+                  <p className="mt-1.5 text-xs text-red-700 flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{showError('rbo')}</span>
                   </p>
                 )}
               </div>
@@ -567,7 +602,7 @@ export function RegistrationForm({
               </div>
 
               {/* BILL NO. */}
-              <div>
+              <div className="sm:col-span-2">
                 <div className="flex items-center justify-between mb-1.5">
                   <label
                     htmlFor="reg-billNo"

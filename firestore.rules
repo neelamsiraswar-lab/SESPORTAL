@@ -61,6 +61,7 @@ service cloud.firestore {
         'district',
         'branchCode',
         'branchName',
+        'rbo',
         'billNo',
         'invoiceDate',
         'challanDate',
@@ -83,6 +84,7 @@ service cloud.firestore {
       data.district is string && data.district.size() >= 2 && data.district.size() <= 100 && data.district.matches('^[a-zA-Z0-9\\s\\-.,/&()]+$') &&
       data.branchCode is string && data.branchCode.size() >= 1 && data.branchCode.size() <= 32 && data.branchCode.matches('^[a-zA-Z0-9\\-/]+$') &&
       data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 150 &&
+      (!('rbo' in data) || (data.rbo is string && data.rbo.size() <= 100 && data.rbo.matches('^[a-zA-Z0-9\\s\\-.,/&()]*$'))) &&
       data.billNo is string && data.billNo.size() >= 1 && data.billNo.size() <= 64 && data.billNo.matches('^[a-zA-Z0-9\\-/]+$') &&
       data.invoiceDate is string && data.invoiceDate.size() == 10 && data.invoiceDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
       data.challanDate is string && data.challanDate.size() == 10 && data.challanDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
@@ -150,10 +152,11 @@ service cloud.firestore {
 
     function isValidBranch(data) {
       return data.keys().hasAll(['branchCode', 'branchName', 'district', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['branchCode', 'branchName', 'district', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['branchCode', 'branchName', 'district', 'rbo', 'createdAt', 'updatedAt']) &&
         data.branchCode is string && data.branchCode.size() >= 1 && data.branchCode.size() <= 32 && data.branchCode.matches('^[a-zA-Z0-9\\-/]+$') &&
         data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 150 &&
         data.district is string && data.district.size() >= 2 && data.district.size() <= 100 && data.district.matches('^[a-zA-Z0-9\\s\\-.,/&()]+$') &&
+        (!('rbo' in data) || (data.rbo is string && data.rbo.size() <= 100 && data.rbo.matches('^[a-zA-Z0-9\\s\\-.,/&()]*$'))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -184,6 +187,7 @@ service cloud.firestore {
           'district',
           'branchCode',
           'branchName',
+          'rbo',
           'billNo',
           'invoiceDate',
           'challanDate',
@@ -270,6 +274,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'branchName',
           'district',
+          'rbo',
           'updatedAt'
         ]);
 

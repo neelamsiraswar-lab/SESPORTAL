@@ -14,6 +14,7 @@ export interface BranchRecord {
   branchCode: string;
   branchName: string;
   district: string;
+  rbo?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }

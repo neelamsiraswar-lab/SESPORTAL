@@ -27,6 +27,10 @@ export const FIELD_CONSTRAINTS = {
     minLength: 2,
     maxLength: 150,
   },
+  rbo: {
+    maxLength: 100,
+    pattern: /^[a-zA-Z0-9\s\-.,/&()]*$/,
+  },
   billNo: {
     minLength: 1,
     maxLength: 64,
@@ -53,6 +57,7 @@ export interface RegistrationFormState {
   district: string;
   branchCode: string;
   branchName: string;
+  rbo: string;
   billNo: string;
   invoiceDate: string;
   challanDate: string;
@@ -71,6 +76,7 @@ export interface RegistrationRecord {
   district: string;
   branchCode: string;
   branchName: string;
+  rbo?: string;
   billNo: string;
   invoiceDate: string;
   challanDate: string;
@@ -207,6 +213,13 @@ export function validateRegistrationForm(state: RegistrationFormState): Validati
     errors.branchName = `Branch name must be at most ${FIELD_CONSTRAINTS.branchName.maxLength} characters.`;
   }
 
+  const rbo = state.rbo.trim();
+  if (rbo.length > FIELD_CONSTRAINTS.rbo.maxLength) {
+    errors.rbo = `RBO must be at most ${FIELD_CONSTRAINTS.rbo.maxLength} characters.`;
+  } else if (rbo && !FIELD_CONSTRAINTS.rbo.pattern.test(rbo)) {
+    errors.rbo = 'Use only letters, numbers, spaces, and basic punctuation (- . , / & ( )).';
+  }
+
   const billNo = state.billNo.trim();
   if (!billNo) {
     errors.billNo = 'Bill number is required.';
@@ -301,6 +314,7 @@ export function exportRegistrationsToCsv(records: RegistrationRecord[], filename
     '#',
     'DISTRICT',
     'BRANCH CODE',
+    'RBO',
     'BRANCH NAME',
     'BILL NO.',
     'INVOICE DATE',
@@ -322,6 +336,7 @@ export function exportRegistrationsToCsv(records: RegistrationRecord[], filename
     String(index + 1),
     r.district,
     r.branchCode,
+    r.rbo || '',
     r.branchName,
     r.billNo,
     r.invoiceDate,
@@ -365,6 +380,7 @@ export function createInitialFormState(defaults?: {
     district: defaults?.district ?? '',
     branchCode: defaults?.branchCode ?? '',
     branchName: '',
+    rbo: '',
     billNo: '',
     invoiceDate: today,
     challanDate: today,

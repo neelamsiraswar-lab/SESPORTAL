@@ -13,6 +13,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  MapPin,
   Pencil,
   RefreshCw,
   Search,
@@ -111,6 +112,8 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   // Filters
   const [search, setSearch] = useState('');
   const [districtFilter, setDistrictFilter] = useState('all');
+  const [rboFilter, setRboFilter] = useState('all');
+  const [showAllDistricts, setShowAllDistricts] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | RegistrationStatus>('all');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | PaymentStatus>('all');
   const [updatingPaymentId, setUpdatingPaymentId] = useState<string | null>(null);
@@ -160,10 +163,12 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [branchesRefreshing, setBranchesRefreshing] = useState(false);
   const [branchesError, setBranchesError] = useState<string | null>(null);
   const [branchSearch, setBranchSearch] = useState('');
+  const [branchDistrictFilter, setBranchDistrictFilter] = useState('all');
   const [editingBranch, setEditingBranch] = useState<BranchRecord | null>(null);
   const [branchCodeInput, setBranchCodeInput] = useState('');
   const [branchNameInput, setBranchNameInput] = useState('');
   const [branchDistrictInput, setBranchDistrictInput] = useState('');
+  const [branchRboInput, setBranchRboInput] = useState('');
   const [savingBranch, setSavingBranch] = useState(false);
   const [branchFeedback, setBranchFeedback] = useState<{
     type: 'success' | 'error';
@@ -386,7 +391,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   }, [section, isAuthenticated, adminToken, usersLoaded, logoutAdmin]);
 
   useEffect(() => {
-    if (section !== 'branches' || !isAuthenticated || !adminToken || branchesLoaded) return;
+    if ((section !== 'branches' && !showAllDistricts) || !isAuthenticated || !adminToken || branchesLoaded) return;
     let active = true;
     fetchAllBranches()
       .then((rows) => {
@@ -404,7 +409,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     return () => {
       active = false;
     };
-  }, [section, isAuthenticated, adminToken, branchesLoaded]);
+  }, [section, showAllDistricts, isAuthenticated, adminToken, branchesLoaded]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -615,6 +620,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     setBranchCodeInput('');
     setBranchNameInput('');
     setBranchDistrictInput('');
+    setBranchRboInput('');
   };
 
   const handleSaveBranch = async (e: React.FormEvent) => {
@@ -625,6 +631,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     const cleanCode = normalizeBranchCode(branchCodeInput);
     const cleanName = branchNameInput.trim();
     const cleanDistrict = branchDistrictInput.trim();
+    const cleanRbo = branchRboInput.trim();
 
     if (!cleanCode || !FIELD_CONSTRAINTS.branchCode.pattern.test(cleanCode) || cleanCode.length > FIELD_CONSTRAINTS.branchCode.maxLength) {
       setBranchFeedback({
@@ -646,6 +653,14 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       setBranchFeedback({
         type: 'error',
         message: 'Select a valid District of Rajasthan.',
+      });
+      return;
+    }
+
+    if (cleanRbo.length > FIELD_CONSTRAINTS.rbo.maxLength || (cleanRbo && !FIELD_CONSTRAINTS.rbo.pattern.test(cleanRbo))) {
+      setBranchFeedback({
+        type: 'error',
+        message: `RBO must be at most ${FIELD_CONSTRAINTS.rbo.maxLength} characters using letters, numbers, spaces, and basic punctuation.`,
       });
       return;
     }
@@ -677,17 +692,19 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           branchCode: cleanCode,
           branchName: cleanName,
           district: cleanDistrict,
+          rbo: cleanRbo,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
         setBranchFeedback({
           type: 'success',
-          message: `Branch "${cleanCode}" (${cleanName}, ${cleanDistrict}) added.`,
+          message: `Branch "${cleanCode}" (${cleanName}, ${cleanDistrict}${cleanRbo ? `, ${cleanRbo}` : ''}) added.`,
         });
       } else if (targetId === editingBranch.id) {
         await updateDoc(doc(db, 'branches', editingBranch.id), {
           branchName: cleanName,
           district: cleanDistrict,
+          rbo: cleanRbo,
           updatedAt: serverTimestamp(),
         });
         setBranchFeedback({
@@ -709,6 +726,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           branchCode: cleanCode,
           branchName: cleanName,
           district: cleanDistrict,
+          rbo: cleanRbo,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -768,11 +786,17 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
 
   const filteredBranches = useMemo(() => {
     const q = branchSearch.trim().toLowerCase();
-    if (!q) return branches;
-    return branches.filter((b) =>
-      [b.branchCode, b.branchName, b.district].join(' ').toLowerCase().includes(q)
-    );
-  }, [branches, branchSearch]);
+    return branches.filter((b) => {
+      if (branchDistrictFilter !== 'all' && b.district !== branchDistrictFilter) return false;
+      if (q) {
+        return [b.branchCode, b.branchName, b.district, b.rbo || '']
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      }
+      return true;
+    });
+  }, [branches, branchSearch, branchDistrictFilter]);
 
   const branchTotalPages = Math.max(1, Math.ceil(filteredBranches.length / branchPageSize));
   const safeBranchPage = Math.min(Math.max(1, branchPage), branchTotalPages);
@@ -793,14 +817,67 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     records.forEach((r) => {
       if (r.district) set.add(r.district);
     });
+    branches.forEach((b) => {
+      if (b.district) set.add(b.district);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [records, branches]);
+
+  const rboFilterOptions = useMemo(() => {
+    const set = new Set<string>();
+    records.forEach((r) => {
+      const val = r.rbo?.trim();
+      if (val) set.add(val);
+    });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [records]);
+
+  const allDistrictsSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      { district: string; billCount: number; branchCount: number; taxable: number; gst: number; total: number }
+    >();
+    for (const d of districtFilterOptions) {
+      map.set(d, { district: d, billCount: 0, branchCount: 0, taxable: 0, gst: 0, total: 0 });
+    }
+    for (const b of branches) {
+      const key = b.district || 'Unspecified';
+      const entry = map.get(key) ?? {
+        district: key,
+        billCount: 0,
+        branchCount: 0,
+        taxable: 0,
+        gst: 0,
+        total: 0,
+      };
+      entry.branchCount += 1;
+      map.set(key, entry);
+    }
+    for (const r of records) {
+      const key = r.district || 'Unspecified';
+      const entry = map.get(key) ?? {
+        district: key,
+        billCount: 0,
+        branchCount: 0,
+        taxable: 0,
+        gst: 0,
+        total: 0,
+      };
+      entry.billCount += 1;
+      entry.taxable += r.taxableValue || 0;
+      entry.gst += (r.cgst || 0) + (r.sgst || 0) + (r.igst || 0);
+      entry.total += r.totalValue || 0;
+      map.set(key, entry);
+    }
+    return Array.from(map.values()).sort((a, b) => a.district.localeCompare(b.district));
+  }, [districtFilterOptions, branches, records]);
 
   const filteredRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = records.filter((r) => {
       const paymentStatus = getPaymentStatus(r);
       if (districtFilter !== 'all' && r.district !== districtFilter) return false;
+      if (rboFilter !== 'all' && (r.rbo?.trim() || '') !== rboFilter) return false;
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (paymentStatusFilter !== 'all' && paymentStatus !== paymentStatusFilter) return false;
       if (dateFrom && r.invoiceDate < dateFrom) return false;
@@ -810,6 +887,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           r.district,
           r.branchCode,
           r.branchName,
+          r.rbo || '',
           r.billNo,
           r.work,
           r.submittedByUsername,
@@ -837,7 +915,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     });
 
     return sorted;
-  }, [records, search, districtFilter, statusFilter, paymentStatusFilter, dateFrom, dateTo, sortBy]);
+  }, [records, search, districtFilter, rboFilter, statusFilter, paymentStatusFilter, dateFrom, dateTo, sortBy]);
 
   const regTotalPages = Math.max(1, Math.ceil(filteredRecords.length / regPageSize));
   const safeRegPage = Math.min(Math.max(1, regPage), regTotalPages);
@@ -1258,7 +1336,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     setSearch(e.target.value);
                     setRegPage(1);
                   }}
-                  placeholder="Search Bill No., Branch, Work, Submitter..."
+                  placeholder="Search Bill No., Branch, RBO, Work, Submitter..."
                   className="w-full pl-10 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
@@ -1375,9 +1453,28 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                {rboFilterOptions.length > 0 && (
+                  <select
+                    aria-label="Filter by RBO"
+                    value={rboFilter}
+                    onChange={(e) => {
+                      setRboFilter(e.target.value);
+                      setRegPage(1);
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700"
+                  >
+                    <option value="all">All RBOs</option>
+                    {rboFilterOptions.map((rbo) => (
+                      <option key={rbo} value={rbo}>
+                        {rbo}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {(search ||
                   districtFilter !== 'all' ||
+                  rboFilter !== 'all' ||
                   statusFilter !== 'all' ||
                   paymentStatusFilter !== 'all' ||
                   dateFrom ||
@@ -1387,6 +1484,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     onClick={() => {
                       setSearch('');
                       setDistrictFilter('all');
+                      setRboFilter('all');
                       setStatusFilter('all');
                       setPaymentStatusFilter('all');
                       setDateFrom('');
@@ -1398,6 +1496,18 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     Clear filters
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setShowAllDistricts((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                    showAllDistricts
+                      ? 'bg-blue-50 border-blue-300 text-blue-700'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  All Districts ({allDistrictsSummary.length})
+                </button>
                 <button
                   type="button"
                   onClick={() => void fetchRegistrations()}
@@ -1421,6 +1531,100 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
               </div>
             </div>
           </section>
+
+          {showAllDistricts && (
+            <section
+              aria-label="All Districts Summary"
+              className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+            >
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    All Districts (Rajasthan) — {allDistrictsSummary.length} Districts
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Click any district row to filter the ledger. Shows all districts including those with zero entries.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {districtFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDistrictFilter('all');
+                        setRegPage(1);
+                      }}
+                      className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md cursor-pointer"
+                    >
+                      Show All
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowAllDistricts(false)}
+                    aria-label="Close all districts panel"
+                    className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="max-h-80 overflow-y-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700">
+                    <tr>
+                      <th className="py-2.5 px-4 whitespace-nowrap">#</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">District</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Branches</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Bills</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Taxable Value</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Total GST</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Total Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
+                    {allDistrictsSummary.map((row, idx) => {
+                      const active = districtFilter === row.district;
+                      return (
+                        <tr
+                          key={row.district}
+                          onClick={() => {
+                            setDistrictFilter(active ? 'all' : row.district);
+                            setRegPage(1);
+                          }}
+                          className={`cursor-pointer transition-colors ${
+                            active ? 'bg-blue-50 text-blue-900' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="py-2 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-4 font-medium whitespace-nowrap">
+                            {row.district}
+                          </td>
+                          <td className="py-2 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                            {row.branchCount}
+                          </td>
+                          <td className="py-2 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                            {row.billCount}
+                          </td>
+                          <td className="py-2 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                            {formatCurrency(row.taxable)}
+                          </td>
+                          <td className="py-2 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                            {formatCurrency(row.gst)}
+                          </td>
+                          <td className="py-2 px-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
+                            {formatCurrency(row.total)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
 
           {/* Master 13-Field Data Grid */}
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1464,6 +1668,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                         <th className="py-3 px-3.5 whitespace-nowrap">#</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">District</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Branch Code</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">RBO</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Branch Name</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Bill No.</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Invoice Date</th>
@@ -1489,6 +1694,12 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                           <td className="py-2.5 px-3.5 whitespace-nowrap">{r.district}</td>
                           <td className="py-2.5 px-3.5 font-mono whitespace-nowrap">
                             {r.branchCode}
+                          </td>
+                          <td
+                            className="py-2.5 px-3.5 max-w-[140px] truncate"
+                            title={r.rbo || ''}
+                          >
+                            {r.rbo || '—'}
                           </td>
                           <td
                             className="py-2.5 px-3.5 max-w-[160px] truncate"
@@ -1648,7 +1859,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     {editingBranch ? `Edit Branch · ${editingBranch.branchCode}` : 'Add Branch Code'}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Map Branch Code to Branch Name and District for auto-fill on Add Invoice.
+                    Map Branch Code to Branch Name, District, and RBO for auto-fill on Add Invoice.
                   </p>
                 </div>
               </div>
@@ -1726,6 +1937,24 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                   placeholder="Search Rajasthan district..."
                 />
               </div>
+
+              <div>
+                <label
+                  htmlFor="mgmt-branch-rbo"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  RBO
+                </label>
+                <DistrictCombobox
+                  id="mgmt-branch-rbo"
+                  value={branchRboInput}
+                  onChange={(rbo) => {
+                    setBranchFeedback(null);
+                    setBranchRboInput(rbo);
+                  }}
+                  placeholder="Select RBO district..."
+                />
+              </div>
             </div>
 
             {branchFeedback && (
@@ -1782,8 +2011,8 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
               </button>
             </div>
 
-            <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/50">
-              <div className="relative">
+            <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
@@ -1792,10 +2021,26 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     setBranchSearch(e.target.value);
                     setBranchPage(1);
                   }}
-                  placeholder="Filter by Branch Code, Branch Name, or District..."
+                  placeholder="Filter by Branch Code, Name, District, or RBO..."
                   className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700"
                 />
               </div>
+              <select
+                aria-label="Filter branches by Rajasthan district"
+                value={branchDistrictFilter}
+                onChange={(e) => {
+                  setBranchDistrictFilter(e.target.value);
+                  setBranchPage(1);
+                }}
+                className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 sm:w-48"
+              >
+                <option value="all">All Districts (Rajasthan)</option>
+                {districtFilterOptions.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {branchesError && (
@@ -1833,6 +2078,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                         <th className="py-3 px-4 whitespace-nowrap">Branch Code</th>
                         <th className="py-3 px-4 whitespace-nowrap">Branch Name</th>
                         <th className="py-3 px-4 whitespace-nowrap">District</th>
+                        <th className="py-3 px-4 whitespace-nowrap">RBO</th>
                         <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
                       </tr>
                     </thead>
@@ -1849,6 +2095,9 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                             {b.branchName}
                           </td>
                           <td className="py-2.5 px-4 whitespace-nowrap">{b.district}</td>
+                          <td className="py-2.5 px-4 max-w-[160px] truncate" title={b.rbo || ''}>
+                            {b.rbo || '—'}
+                          </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
                               <button
@@ -1859,6 +2108,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                                   setBranchCodeInput(b.branchCode);
                                   setBranchNameInput(b.branchName);
                                   setBranchDistrictInput(b.district);
+                                  setBranchRboInput(b.rbo || '');
                                 }}
                                 title="Edit branch"
                                 className="p-1.5 text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded transition-colors cursor-pointer"
@@ -2207,6 +2457,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 { label: 'Bill No.', value: deleteTarget.billNo, mono: true },
                 { label: 'Branch', value: `${deleteTarget.branchCode} · ${deleteTarget.branchName}` },
                 { label: 'District', value: deleteTarget.district },
+                ...(deleteTarget.rbo ? [{ label: 'RBO', value: deleteTarget.rbo }] : []),
                 { label: 'Total Value', value: formatCurrency(deleteTarget.totalValue), mono: true },
                 {
                   label: 'Payment Status',
@@ -2323,6 +2574,9 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 { label: 'Branch Code', value: deleteBranchTarget.branchCode, mono: true },
                 { label: 'Branch Name', value: deleteBranchTarget.branchName },
                 { label: 'District', value: deleteBranchTarget.district },
+                ...(deleteBranchTarget.rbo
+                  ? [{ label: 'RBO', value: deleteBranchTarget.rbo }]
+                  : []),
               ]
             : []
         }

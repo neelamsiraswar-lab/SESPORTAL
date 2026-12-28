@@ -37,7 +37,7 @@ export function BranchCodeCombobox({
     const q = value.trim().toLowerCase();
     if (!q) return branches;
     return branches.filter((b) =>
-      [b.branchCode, b.branchName, b.district].join(' ').toLowerCase().includes(q)
+      [b.branchCode, b.branchName, b.district, b.rbo || ''].join(' ').toLowerCase().includes(q)
     );
   }, [branches, value]);
 
@@ -225,6 +225,7 @@ export function BranchCodeCombobox({
                     </span>
                     <span className="truncate text-slate-600 text-right">
                       {branch.branchName} · {branch.district}
+                      {branch.rbo ? ` · ${branch.rbo}` : ''}
                     </span>
                   </button>
                 );
