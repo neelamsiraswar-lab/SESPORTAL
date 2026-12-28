@@ -32,6 +32,7 @@ import {
   type RegistrationStatus,
 } from '@/lib/registrationSchema';
 import { RegistrationModal } from '@/components/RegistrationModal';
+import { TablePagination } from '@/components/TablePagination';
 import { useAsyncError } from '@/hooks/use-async-error';
 
 interface UserDashboardProps {
@@ -61,6 +62,8 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | RegistrationStatus>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [modalState, setModalState] = useState<{
     record: RegistrationRecord;
     mode: 'view' | 'edit';
@@ -180,6 +183,13 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
       return true;
     });
   }, [records, search, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const paginatedRecords = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredRecords.slice(start, start + pageSize);
+  }, [filteredRecords, safePage, pageSize]);
 
   const kpis = useMemo(() => {
     let taxable = 0;
@@ -399,7 +409,10 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCurrentPage(1);
+            }}
             placeholder="Filter by Bill No., District, Branch, or Work..."
             className="w-full pl-10 pr-4 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
           />
@@ -410,7 +423,10 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
             <button
               key={st}
               type="button"
-              onClick={() => setStatusFilter(st)}
+              onClick={() => {
+                setStatusFilter(st);
+                setCurrentPage(1);
+              }}
               className={`px-3 py-1 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 statusFilter === st
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -457,6 +473,7 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
             )}
           </div>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -480,10 +497,10 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-                {filteredRecords.map((r, index) => (
+                {paginatedRecords.map((r, index) => (
                   <tr key={r.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-2.5 px-3.5 font-mono tabular-nums font-medium text-slate-900 whitespace-nowrap">
-                      {index + 1}
+                      {(safePage - 1) * pageSize + index + 1}
                     </td>
                     <td className="py-2.5 px-3.5 whitespace-nowrap">{r.district}</td>
                     <td className="py-2.5 px-3.5 font-mono whitespace-nowrap">{r.branchCode}</td>
@@ -566,6 +583,16 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            currentPage={safePage}
+            totalItems={filteredRecords.length}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 25, 50]}
+            itemLabel="entries"
+            onPageChange={setCurrentPage}
+            onPageSizeChange={setPageSize}
+          />
+          </>
         )}
       </section>
 

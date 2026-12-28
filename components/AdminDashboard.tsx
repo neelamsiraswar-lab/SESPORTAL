@@ -65,6 +65,7 @@ import {
 } from '@/lib/registrationSchema';
 import { RegistrationModal } from '@/components/RegistrationModal';
 import { DeleteConfirmDialog } from '@/components/DeleteConfirmDialog';
+import { TablePagination } from '@/components/TablePagination';
 import { useAsyncError } from '@/hooks/use-async-error';
 
 interface AdminDashboardProps {
@@ -170,6 +171,14 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   } | null>(null);
   const [deleteBranchTarget, setDeleteBranchTarget] = useState<BranchRecord | null>(null);
   const [deletingBranch, setDeletingBranch] = useState(false);
+
+  // Pagination state (client-side slices over loaded records)
+  const [regPage, setRegPage] = useState(1);
+  const [regPageSize, setRegPageSize] = useState(10);
+  const [branchPage, setBranchPage] = useState(1);
+  const [branchPageSize, setBranchPageSize] = useState(10);
+  const [userPage, setUserPage] = useState(1);
+  const [userPageSize, setUserPageSize] = useState(10);
 
   const PAGE_SIZE = 100;
   const loading = refreshing || (isAuthenticated && !hasLoaded);
@@ -765,6 +774,20 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     );
   }, [branches, branchSearch]);
 
+  const branchTotalPages = Math.max(1, Math.ceil(filteredBranches.length / branchPageSize));
+  const safeBranchPage = Math.min(Math.max(1, branchPage), branchTotalPages);
+  const paginatedBranches = useMemo(() => {
+    const start = (safeBranchPage - 1) * branchPageSize;
+    return filteredBranches.slice(start, start + branchPageSize);
+  }, [filteredBranches, safeBranchPage, branchPageSize]);
+
+  const userTotalPages = Math.max(1, Math.ceil(users.length / userPageSize));
+  const safeUserPage = Math.min(Math.max(1, userPage), userTotalPages);
+  const paginatedUsers = useMemo(() => {
+    const start = (safeUserPage - 1) * userPageSize;
+    return users.slice(start, start + userPageSize);
+  }, [users, safeUserPage, userPageSize]);
+
   const districtFilterOptions = useMemo(() => {
     const set = new Set<string>(RAJASTHAN_DISTRICTS);
     records.forEach((r) => {
@@ -815,6 +838,13 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
 
     return sorted;
   }, [records, search, districtFilter, statusFilter, paymentStatusFilter, dateFrom, dateTo, sortBy]);
+
+  const regTotalPages = Math.max(1, Math.ceil(filteredRecords.length / regPageSize));
+  const safeRegPage = Math.min(Math.max(1, regPage), regTotalPages);
+  const paginatedRecords = useMemo(() => {
+    const start = (safeRegPage - 1) * regPageSize;
+    return filteredRecords.slice(start, start + regPageSize);
+  }, [filteredRecords, safeRegPage, regPageSize]);
 
   const kpis = useMemo(() => {
     let taxable = 0;
@@ -1224,7 +1254,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 <input
                   type="text"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setRegPage(1);
+                  }}
                   placeholder="Search Bill No., Branch, Work, Submitter..."
                   className="w-full pl-10 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
                 />
@@ -1234,7 +1267,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 <select
                   aria-label="Filter by Rajasthan district"
                   value={districtFilter}
-                  onChange={(e) => setDistrictFilter(e.target.value)}
+                  onChange={(e) => {
+                    setDistrictFilter(e.target.value);
+                    setRegPage(1);
+                  }}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700"
                 >
                   <option value="all">All Districts (Rajasthan)</option>
@@ -1251,7 +1287,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                   type="date"
                   aria-label="Invoice date from"
                   value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
+                  onChange={(e) => {
+                    setDateFrom(e.target.value);
+                    setRegPage(1);
+                  }}
                   className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
                 />
                 <span className="text-xs text-slate-400 shrink-0">to</span>
@@ -1259,7 +1298,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                   type="date"
                   aria-label="Invoice date to"
                   value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
+                  onChange={(e) => {
+                    setDateTo(e.target.value);
+                    setRegPage(1);
+                  }}
                   className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
                 />
               </div>
@@ -1269,7 +1311,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 <select
                   aria-label="Sort registrations"
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as SortKey)}
+                  onChange={(e) => {
+                    setSortBy(e.target.value as SortKey);
+                    setRegPage(1);
+                  }}
                   className="w-full pl-8 pr-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg"
                 >
                   <option value="createdAt_desc">Newest First</option>
@@ -1286,7 +1331,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     <button
                       key={st}
                       type="button"
-                      onClick={() => setStatusFilter(st)}
+                      onClick={() => {
+                        setStatusFilter(st);
+                        setRegPage(1);
+                      }}
                       className={`px-3 py-1 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         statusFilter === st
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -1307,7 +1355,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     <button
                       key={ps}
                       type="button"
-                      onClick={() => setPaymentStatusFilter(ps)}
+                      onClick={() => {
+                        setPaymentStatusFilter(ps);
+                        setRegPage(1);
+                      }}
                       className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         paymentStatusFilter === ps
                           ? ps === 'paid'
@@ -1340,6 +1391,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                       setPaymentStatusFilter('all');
                       setDateFrom('');
                       setDateTo('');
+                      setRegPage(1);
                     }}
                     className="text-xs font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
                   >
@@ -1429,10 +1481,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-                      {filteredRecords.map((r, index) => (
+                      {paginatedRecords.map((r, index) => (
                         <tr key={r.id} className="hover:bg-slate-50/90 transition-colors">
                           <td className="py-2.5 px-3.5 font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                            {index + 1}
+                            {(safeRegPage - 1) * regPageSize + index + 1}
                           </td>
                           <td className="py-2.5 px-3.5 whitespace-nowrap">{r.district}</td>
                           <td className="py-2.5 px-3.5 font-mono whitespace-nowrap">
@@ -1561,18 +1613,18 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                   </table>
                 </div>
 
-                {hasMore && (
-                  <div className="p-4 border-t border-slate-200 flex justify-center">
-                    <button
-                      type="button"
-                      disabled={loadingMore}
-                      onClick={() => void fetchMoreRegistrations()}
-                      className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
-                    >
-                      {loadingMore ? 'Loading more...' : 'Load Older Registrations'}
-                    </button>
-                  </div>
-                )}
+                <TablePagination
+                  currentPage={safeRegPage}
+                  totalItems={filteredRecords.length}
+                  pageSize={regPageSize}
+                  pageSizeOptions={[10, 25, 50, 100]}
+                  itemLabel="bills"
+                  onPageChange={setRegPage}
+                  onPageSizeChange={setRegPageSize}
+                  hasMoreFromServer={hasMore}
+                  loadingMore={loadingMore}
+                  onLoadMore={() => void fetchMoreRegistrations()}
+                />
               </>
             )}
           </section>
@@ -1736,7 +1788,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 <input
                   type="text"
                   value={branchSearch}
-                  onChange={(e) => setBranchSearch(e.target.value)}
+                  onChange={(e) => {
+                    setBranchSearch(e.target.value);
+                    setBranchPage(1);
+                  }}
                   placeholder="Filter by Branch Code, Branch Name, or District..."
                   className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700"
                 />
@@ -1769,61 +1824,72 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
-                      <th className="py-3 px-4 whitespace-nowrap">#</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Branch Code</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Branch Name</th>
-                      <th className="py-3 px-4 whitespace-nowrap">District</th>
-                      <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-                    {filteredBranches.map((b, idx) => (
-                      <tr key={b.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                          {idx + 1}
-                        </td>
-                        <td className="py-2.5 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
-                          {b.branchCode}
-                        </td>
-                        <td className="py-2.5 px-4 max-w-[220px] truncate" title={b.branchName}>
-                          {b.branchName}
-                        </td>
-                        <td className="py-2.5 px-4 whitespace-nowrap">{b.district}</td>
-                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBranchFeedback(null);
-                                setEditingBranch(b);
-                                setBranchCodeInput(b.branchCode);
-                                setBranchNameInput(b.branchName);
-                                setBranchDistrictInput(b.district);
-                              }}
-                              title="Edit branch"
-                              className="p-1.5 text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded transition-colors cursor-pointer"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteBranchTarget(b)}
-                              title="Delete branch"
-                              className="p-1.5 text-red-700 hover:text-red-900 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </td>
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                        <th className="py-3 px-4 whitespace-nowrap">#</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Branch Code</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Branch Name</th>
+                        <th className="py-3 px-4 whitespace-nowrap">District</th>
+                        <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
+                      {paginatedBranches.map((b, idx) => (
+                        <tr key={b.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                            {(safeBranchPage - 1) * branchPageSize + idx + 1}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                            {b.branchCode}
+                          </td>
+                          <td className="py-2.5 px-4 max-w-[220px] truncate" title={b.branchName}>
+                            {b.branchName}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">{b.district}</td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBranchFeedback(null);
+                                  setEditingBranch(b);
+                                  setBranchCodeInput(b.branchCode);
+                                  setBranchNameInput(b.branchName);
+                                  setBranchDistrictInput(b.district);
+                                }}
+                                title="Edit branch"
+                                className="p-1.5 text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteBranchTarget(b)}
+                                title="Delete branch"
+                                className="p-1.5 text-red-700 hover:text-red-900 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <TablePagination
+                  currentPage={safeBranchPage}
+                  totalItems={filteredBranches.length}
+                  pageSize={branchPageSize}
+                  pageSizeOptions={[10, 25, 50]}
+                  itemLabel="branches"
+                  onPageChange={setBranchPage}
+                  onPageSizeChange={setBranchPageSize}
+                />
+              </>
             )}
           </section>
         </div>
@@ -2028,81 +2094,92 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
-                      <th className="py-3 px-4 whitespace-nowrap">Username</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Full Name</th>
-                      <th className="py-3 px-4 whitespace-nowrap">District</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Branch</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                      <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-                    {users.map((u) => (
-                      <tr key={u.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
-                          {u.username}
-                        </td>
-                        <td className="py-2.5 px-4 whitespace-nowrap">{u.displayName}</td>
-                        <td className="py-2.5 px-4 whitespace-nowrap">
-                          {u.district || '—'}
-                        </td>
-                        <td className="py-2.5 px-4 font-mono whitespace-nowrap">
-                          {u.branchCode || '—'}
-                        </td>
-                        <td className="py-2.5 px-4 whitespace-nowrap font-medium">
-                          <span
-                            className={
-                              u.active ? 'text-emerald-700' : 'text-slate-500'
-                            }
-                          >
-                            {u.active ? 'Active' : 'Inactive'}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleUserActive(u)}
-                              title={u.active ? 'Deactivate user' : 'Activate user'}
-                              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                            >
-                              {u.active ? (
-                                <UserX className="w-4 h-4" />
-                              ) : (
-                                <UserCheck className="w-4 h-4 text-emerald-700" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setResetPassTarget(u);
-                                setResetPassValue('');
-                                setResetPassError(null);
-                              }}
-                              title="Reset password"
-                              className="p-1.5 text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded transition-colors cursor-pointer"
-                            >
-                              <KeyRound className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteUserTarget(u)}
-                              title="Delete user"
-                              className="p-1.5 text-red-700 hover:text-red-900 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </td>
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                        <th className="py-3 px-4 whitespace-nowrap">Username</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Full Name</th>
+                        <th className="py-3 px-4 whitespace-nowrap">District</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Branch</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                        <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
+                      {paginatedUsers.map((u) => (
+                        <tr key={u.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-2.5 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                            {u.username}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">{u.displayName}</td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            {u.district || '—'}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono whitespace-nowrap">
+                            {u.branchCode || '—'}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap font-medium">
+                            <span
+                              className={
+                                u.active ? 'text-emerald-700' : 'text-slate-500'
+                              }
+                            >
+                              {u.active ? 'Active' : 'Inactive'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleUserActive(u)}
+                                title={u.active ? 'Deactivate user' : 'Activate user'}
+                                className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                              >
+                                {u.active ? (
+                                  <UserX className="w-4 h-4" />
+                                ) : (
+                                  <UserCheck className="w-4 h-4 text-emerald-700" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResetPassTarget(u);
+                                  setResetPassValue('');
+                                  setResetPassError(null);
+                                }}
+                                title="Reset password"
+                                className="p-1.5 text-blue-700 hover:text-blue-900 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                              >
+                                <KeyRound className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteUserTarget(u)}
+                                title="Delete user"
+                                className="p-1.5 text-red-700 hover:text-red-900 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <TablePagination
+                  currentPage={safeUserPage}
+                  totalItems={users.length}
+                  pageSize={userPageSize}
+                  pageSizeOptions={[10, 25, 50]}
+                  itemLabel="users"
+                  onPageChange={setUserPage}
+                  onPageSizeChange={setUserPageSize}
+                />
+              </>
             )}
           </section>
         </div>
