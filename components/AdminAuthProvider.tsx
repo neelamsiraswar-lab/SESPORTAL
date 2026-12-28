@@ -14,6 +14,11 @@ interface AdminAuthContextValue {
   statusLoaded: boolean;
   loginAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   setupAdmin: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  changeAdminPassword: (
+    currentPassword: string,
+    newPassword: string,
+    confirmPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   logoutAdmin: () => void;
   refreshStatus: () => Promise<void>;
 
@@ -141,6 +146,59 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const changeAdminPassword = useCallback(
+    async (
+      currentPassword: string,
+      newPassword: string,
+      confirmPassword: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!adminToken) {
+        return { ok: false, error: 'You must be signed in as Admin to change the password.' };
+      }
+      try {
+        const res = await fetch('/api/admin/change-password', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+        });
+        if (res.status === 401) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          if (data.error === 'Unauthorized') {
+            setAdminToken(null);
+            setAdminUsername(null);
+            return {
+              ok: false,
+              error: 'Your admin session has expired. Please sign in again.',
+            };
+          }
+          return {
+            ok: false,
+            error: data.error || 'Current password is incorrect.',
+          };
+        }
+        const data = (await res.json()) as {
+          token?: string;
+          username?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.token) {
+          return { ok: false, error: data.error || 'Unable to change admin password.' };
+        }
+        setAdminToken(data.token);
+        if (data.username) {
+          setAdminUsername(data.username);
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Unable to reach authentication server.' };
+      }
+    },
+    [adminToken]
+  );
+
   const logoutAdmin = useCallback(() => {
     setAdminToken(null);
     setAdminUsername(null);
@@ -188,6 +246,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
         statusLoaded,
         loginAdmin,
         setupAdmin,
+        changeAdminPassword,
         logoutAdmin,
         refreshStatus,
         userToken,
