@@ -74,6 +74,10 @@ import {
   AdminPurchasesSection,
   type AdminPurchasesSectionHandle,
 } from '@/components/AdminPurchasesSection';
+import {
+  AdminSuppliersSection,
+  type AdminSuppliersSectionHandle,
+} from '@/components/AdminSuppliersSection';
 import { AdminSidebar, type AdminSidebarSection } from '@/components/AdminSidebar';
 import { BillSettlementModal, type SettlementPatch } from '@/components/BillSettlementModal';
 import { RegistrationImportModal } from '@/components/RegistrationImportModal';
@@ -114,6 +118,8 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   // Admin workspace section & collapsible sidebar state
   const [section, setSection] = useState<AdminSection>('registrations');
   const purchasesRef = useRef<AdminPurchasesSectionHandle | null>(null);
+  const suppliersRef = useRef<AdminSuppliersSectionHandle | null>(null);
+  const [suppliersCount, setSuppliersCount] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -1275,9 +1281,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   }
 
   const sectionMeta: Record<AdminSection, { breadcrumb: string; title: string }> = {
-    registrations: { breadcrumb: 'Registration Data', title: 'Registration Ledger' },
+    registrations: { breadcrumb: 'Sale Invoice', title: 'Sale Invoice' },
     branches: { breadcrumb: 'Branch Codes', title: 'Branch Code Management' },
-    purchases: { breadcrumb: 'Purchases', title: 'Purchase Ledger' },
+    purchases: { breadcrumb: 'Purchase Invoice', title: 'Purchase Invoice' },
+    suppliers: { breadcrumb: 'Suppliers', title: 'Suppliers Directory' },
     users: { breadcrumb: 'User Management', title: 'User Management' },
   };
   const currentMeta = sectionMeta[section];
@@ -1291,12 +1298,14 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         adminUsername={adminUsername || 'admin'}
         registrationsCount={records.length}
         branchesCount={branches.length}
+        suppliersCount={suppliersCount}
         usersCount={users.length}
         onSelectSection={(next) => setSection(next)}
         onToggleCollapse={handleToggleSidebarCollapse}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         onAddInvoice={onNavigateRegister}
         onAddPurchase={() => purchasesRef.current?.openAddModal()}
+        onAddSupplier={() => suppliersRef.current?.openAddModal()}
         onLockDashboard={logoutAdmin}
       />
 
@@ -1331,6 +1340,15 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Purchase
+              </button>
+            ) : section === 'suppliers' ? (
+              <button
+                type="button"
+                onClick={() => suppliersRef.current?.openAddModal()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Supplier
               </button>
             ) : (
               <button
@@ -2036,6 +2054,14 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           adminToken={adminToken}
           adminUsername={adminUsername || 'admin'}
           onUnauthorized={logoutAdmin}
+        />
+      ) : section === 'suppliers' ? (
+        <AdminSuppliersSection
+          ref={suppliersRef}
+          adminToken={adminToken}
+          adminUsername={adminUsername || 'admin'}
+          onUnauthorized={logoutAdmin}
+          onCountChange={setSuppliersCount}
         />
       ) : section === 'branches' ? (
         /* Branch Code Management Panel */

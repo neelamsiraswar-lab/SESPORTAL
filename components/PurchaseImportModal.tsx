@@ -237,7 +237,7 @@ export function PurchaseImportModal({
                   <Upload className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs text-slate-500">Purchase Ledger</p>
+                  <p className="text-xs text-slate-500">Purchase Invoice</p>
                   <h2
                     id="purchase-import-title"
                     className="text-base font-semibold text-slate-900 truncate"

@@ -27,6 +27,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -41,6 +42,7 @@ import { DateInput } from '@/components/DateInput';
 import { DistrictCombobox } from '@/components/DistrictCombobox';
 import { DeleteConfirmDialog } from '@/components/DeleteConfirmDialog';
 import { PurchaseImportModal } from '@/components/PurchaseImportModal';
+import { SupplierCombobox, type SupplierSuggestion } from '@/components/SupplierCombobox';
 import { TablePagination } from '@/components/TablePagination';
 import { RAJASTHAN_DISTRICTS } from '@/lib/rajasthanDistricts';
 import {
@@ -60,6 +62,13 @@ import {
   type PurchaseValidationErrors,
   validatePurchaseForm,
 } from '@/lib/purchaseSchema';
+import {
+  buildCombinedSuppliers,
+  normalizeSupplierName,
+  SUPPLIER_CONSTRAINTS,
+  supplierDocId,
+  type SupplierRecord,
+} from '@/lib/supplierSchema';
 import { useAsyncError } from '@/hooks/use-async-error';
 
 export interface AdminPurchasesSectionHandle {
@@ -91,6 +100,7 @@ export const AdminPurchasesSection = forwardRef<
   const throwAsyncError = useAsyncError();
 
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
+  const [savedSuppliers, setSavedSuppliers] = useState<SupplierRecord[]>([]);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [updatingPaymentId, setUpdatingPaymentId] = useState<string | null>(null);
@@ -146,17 +156,22 @@ export const AdminPurchasesSection = forwardRef<
     try {
       const ok = await verifyAdminSession();
       if (!ok) return;
-      const q = query(
-        collection(db, 'purchases'),
-        orderBy('createdAt', 'desc'),
-        limit(200)
-      );
-      const snap = await getDocs(q);
+      const [snap, supSnap] = await Promise.all([
+        getDocs(
+          query(collection(db, 'purchases'), orderBy('createdAt', 'desc'), limit(200))
+        ),
+        getDocs(query(collection(db, 'suppliers'), orderBy('name', 'asc'), limit(200))),
+      ]);
       const rows: PurchaseRecord[] = snap.docs.map((d) => ({
         id: d.id,
         ...(d.data() as Omit<PurchaseRecord, 'id'>),
       }));
+      const supRows: SupplierRecord[] = supSnap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<SupplierRecord, 'id'>),
+      }));
       setPurchases(rows);
+      setSavedSuppliers(supRows);
       setHasLoaded(true);
     } catch (err) {
       try {
@@ -172,19 +187,24 @@ export const AdminPurchasesSection = forwardRef<
   useEffect(() => {
     if (!adminToken) return;
     let active = true;
-    const q = query(
-      collection(db, 'purchases'),
-      orderBy('createdAt', 'desc'),
-      limit(200)
-    );
-    getDocs(q)
-      .then((snap) => {
+    Promise.all([
+      getDocs(
+        query(collection(db, 'purchases'), orderBy('createdAt', 'desc'), limit(200))
+      ),
+      getDocs(query(collection(db, 'suppliers'), orderBy('name', 'asc'), limit(200))),
+    ])
+      .then(([snap, supSnap]) => {
         if (!active) return;
         const rows: PurchaseRecord[] = snap.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<PurchaseRecord, 'id'>),
         }));
+        const supRows: SupplierRecord[] = supSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<SupplierRecord, 'id'>),
+        }));
         setPurchases(rows);
+        setSavedSuppliers(supRows);
         setHasLoaded(true);
       })
       .catch((err) => {
@@ -250,6 +270,17 @@ export const AdminPurchasesSection = forwardRef<
   };
 
   const totalsPreview = useMemo(() => calculatePurchaseTotals(form), [form]);
+
+  const supplierSuggestions = useMemo<SupplierSuggestion[]>(() => {
+    return buildCombinedSuppliers(savedSuppliers, purchases).map((r) => ({
+      name: r.name,
+      gstin: r.gstin,
+      district: r.district,
+      phone: r.phone,
+      saved: r.saved,
+      invoiceCount: r.stats.invoiceCount,
+    }));
+  }, [savedSuppliers, purchases]);
 
   const updateField = <K extends keyof PurchaseFormState>(
     key: K,
@@ -321,6 +352,62 @@ export const AdminPurchasesSection = forwardRef<
           type: 'success',
           message: `Purchase "${sharedPayload.billNo}" from ${sharedPayload.vendorName} added.`,
         });
+      }
+
+      // Auto-sync supplier to /suppliers if new, or fill missing GSTIN/district if blank
+      const cleanVendor = sharedPayload.vendorName
+        .trim()
+        .slice(0, SUPPLIER_CONSTRAINTS.name.maxLength);
+      if (cleanVendor.length >= SUPPLIER_CONSTRAINTS.name.minLength) {
+        const normKey = normalizeSupplierName(cleanVendor);
+        const existingSup = savedSuppliers.find(
+          (s) => normalizeSupplierName(s.name) === normKey
+        );
+        if (!existingSup) {
+          const supRef = doc(db, 'suppliers', supplierDocId(cleanVendor));
+          const existingSnap = await getDoc(supRef);
+          if (!existingSnap.exists()) {
+            await setDoc(supRef, {
+              name: cleanVendor,
+              gstin: sharedPayload.vendorGstin
+                .replace(/[^A-Z0-9]/g, '')
+                .slice(0, SUPPLIER_CONSTRAINTS.gstin.maxLength),
+              phone: '',
+              email: '',
+              district: sharedPayload.district.slice(
+                0,
+                SUPPLIER_CONSTRAINTS.district.maxLength
+              ),
+              address: '',
+              notes: '',
+              source: 'purchase_sync',
+              createdBy: safeActor,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else {
+          const nextGstin = existingSup.gstin || sharedPayload.vendorGstin;
+          const nextDistrict = existingSup.district || sharedPayload.district;
+          if (
+            nextGstin !== existingSup.gstin ||
+            nextDistrict !== existingSup.district
+          ) {
+            await updateDoc(doc(db, 'suppliers', existingSup.id), {
+              name: existingSup.name,
+              gstin: nextGstin
+                .replace(/[^A-Z0-9]/g, '')
+                .slice(0, SUPPLIER_CONSTRAINTS.gstin.maxLength),
+              phone: existingSup.phone,
+              email: existingSup.email,
+              district: nextDistrict.slice(0, SUPPLIER_CONSTRAINTS.district.maxLength),
+              address: existingSup.address,
+              notes: existingSup.notes,
+              source: existingSup.source,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
       }
 
       setModalOpen(false);
@@ -980,7 +1067,7 @@ export const AdminPurchasesSection = forwardRef<
                     <ShoppingBag className="w-4 h-4" />
                   </div>
                   <div>
-                    <p className="text-xs text-slate-500">Purchase Ledger</p>
+                    <p className="text-xs text-slate-500">Purchase Invoice</p>
                     <h2
                       id="purchase-modal-title"
                       className="text-base font-semibold text-slate-900"
@@ -1016,14 +1103,28 @@ export const AdminPurchasesSection = forwardRef<
                     >
                       Vendor / Supplier Name <span className="text-red-600">*</span>
                     </label>
-                    <input
+                    <SupplierCombobox
                       id="pur-vendor"
-                      type="text"
-                      maxLength={PURCHASE_CONSTRAINTS.vendorName.maxLength}
                       value={form.vendorName}
-                      onChange={(e) => updateField('vendorName', e.target.value)}
-                      placeholder="e.g. Rajasthan Security Systems Pvt. Ltd."
-                      className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
+                      suggestions={supplierSuggestions}
+                      hasError={Boolean(errors.vendorName)}
+                      onChange={(name) => updateField('vendorName', name)}
+                      onSelectSuggestion={(item) => {
+                        setForm((prev) => ({
+                          ...prev,
+                          vendorName: item.name,
+                          vendorGstin: item.gstin || prev.vendorGstin,
+                          district: item.district || prev.district,
+                        }));
+                        setErrors((prev) => {
+                          const next = { ...prev };
+                          delete next.vendorName;
+                          if (item.gstin) delete next.vendorGstin;
+                          if (item.district) delete next.district;
+                          return next;
+                        });
+                      }}
+                      placeholder="Search or type supplier name..."
                     />
                     {errors.vendorName && (
                       <p className="mt-1 text-xs text-red-700">{errors.vendorName}</p>

@@ -275,6 +275,49 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // Supplier Validation Blueprint
+    // -------------------------------------------------------------------------
+    function isValidSupplier(data) {
+      return data.keys().hasAll([
+        'name',
+        'gstin',
+        'phone',
+        'email',
+        'district',
+        'address',
+        'notes',
+        'source',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'name',
+        'gstin',
+        'phone',
+        'email',
+        'district',
+        'address',
+        'notes',
+        'source',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 150 &&
+      data.gstin is string && data.gstin.size() <= 15 && data.gstin.matches('^[a-zA-Z0-9]*$') &&
+      data.phone is string && data.phone.size() <= 20 && data.phone.matches('^[0-9+\\-\\s()]*$') &&
+      data.email is string && data.email.size() <= 120 &&
+      data.district is string && data.district.size() <= 100 && data.district.matches('^[a-zA-Z0-9\\s\\-.,/&()]*$') &&
+      data.address is string && data.address.size() <= 300 &&
+      data.notes is string && data.notes.size() <= 300 &&
+      data.source is string && data.source in ['manual', 'purchase_sync'] &&
+      data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 64 && data.createdBy.matches('^[a-zA-Z0-9_.\\-]+$') &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
     // Collection: /registrations/{registrationId}
     // -------------------------------------------------------------------------
     match /registrations/{registrationId} {
@@ -454,6 +497,39 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(purchaseId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /suppliers/{supplierId} (Supplier / Vendor Directory)
+    // -------------------------------------------------------------------------
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId);
+
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+
+      allow create: if isValidId(supplierId) &&
+        isValidSupplier(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(supplierId) &&
+        isValidSupplier(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'gstin',
+          'phone',
+          'email',
+          'district',
+          'address',
+          'notes',
+          'source',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(supplierId);
     }
   }
 }

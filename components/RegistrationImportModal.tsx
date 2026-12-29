@@ -328,7 +328,7 @@ export function RegistrationImportModal({
                   <Upload className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs text-slate-500">Registration Data</p>
+                  <p className="text-xs text-slate-500">Sale Invoice</p>
                   <h2
                     id="registration-import-title"
                     className="text-base font-semibold text-slate-900 truncate"

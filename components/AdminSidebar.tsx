@@ -10,6 +10,7 @@ import {
   PanelLeftOpen,
   Plus,
   ShoppingBag,
+  Store,
   Users,
   X,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ export type AdminSidebarSection =
   | 'registrations'
   | 'branches'
   | 'purchases'
+  | 'suppliers'
   | 'users';
 
 interface NavEntry {
@@ -35,12 +37,14 @@ interface AdminSidebarProps {
   adminUsername: string;
   registrationsCount: number;
   branchesCount: number;
+  suppliersCount?: number;
   usersCount: number;
   onSelectSection: (section: AdminSidebarSection) => void;
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
   onAddInvoice: () => void;
   onAddPurchase?: () => void;
+  onAddSupplier?: () => void;
   onLockDashboard: () => void;
 }
 
@@ -51,12 +55,14 @@ export function AdminSidebar({
   adminUsername,
   registrationsCount,
   branchesCount,
+  suppliersCount = 0,
   usersCount,
   onSelectSection,
   onToggleCollapse,
   onCloseMobile,
   onAddInvoice,
   onAddPurchase,
+  onAddSupplier,
   onLockDashboard,
 }: AdminSidebarProps) {
   useEffect(() => {
@@ -71,7 +77,7 @@ export function AdminSidebar({
   const navItems: NavEntry[] = [
     {
       id: 'registrations',
-      label: 'Registration Data',
+      label: 'Sale Invoice',
       icon: FileSpreadsheet,
       count: registrationsCount > 0 ? registrationsCount : undefined,
     },
@@ -83,8 +89,14 @@ export function AdminSidebar({
     },
     {
       id: 'purchases',
-      label: 'Purchases',
+      label: 'Purchase Invoice',
       icon: ShoppingBag,
+    },
+    {
+      id: 'suppliers',
+      label: 'Suppliers',
+      icon: Store,
+      count: suppliersCount > 0 ? suppliersCount : undefined,
     },
     {
       id: 'users',
@@ -212,6 +224,22 @@ export function AdminSidebar({
             >
               <Plus className="w-[18px] h-[18px] text-blue-700 shrink-0" />
               {!isCompact && <span className="truncate">Add Purchase</span>}
+            </button>
+          ) : activeSection === 'suppliers' && onAddSupplier ? (
+            <button
+              type="button"
+              onClick={() => {
+                onAddSupplier();
+                if (closeOnAction) onCloseMobile();
+              }}
+              title={isCompact ? 'Add Supplier' : undefined}
+              aria-label="Add Supplier"
+              className={`w-full flex items-center rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                isCompact ? 'justify-center p-2.5' : 'gap-2.5 px-2.5 py-2.5'
+              }`}
+            >
+              <Plus className="w-[18px] h-[18px] text-blue-700 shrink-0" />
+              {!isCompact && <span className="truncate">Add Supplier</span>}
             </button>
           ) : (
             <button

@@ -475,6 +475,87 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Vendor/supplier directory record used for purchase invoicing and auto-search.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150,
+          "description": "Supplier or vendor business name."
+        },
+        "gstin": {
+          "type": "string",
+          "maxLength": 15,
+          "pattern": "^[a-zA-Z0-9]*$",
+          "description": "Optional 15-character supplier GSTIN."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9+\\-\\s()]*$",
+          "description": "Optional supplier contact phone number."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional supplier contact email address."
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9\\s\\-.,/&()]*$",
+          "description": "Optional district/city associated with the supplier."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional postal address of the supplier."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional remarks or notes about the supplier."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual", "purchase_sync"],
+          "description": "Whether the supplier was added manually or synced from purchase invoices."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$",
+          "description": "Admin username that created this supplier record."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the supplier was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the supplier was last updated."
+        }
+      },
+      "required": [
+        "name",
+        "gstin",
+        "phone",
+        "email",
+        "district",
+        "address",
+        "notes",
+        "source",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -513,6 +594,12 @@
         "$ref": "#/entities/Purchase"
       },
       "description": "Admin-managed vendor purchase ledger with GST and payment tracking."
+    },
+    "/suppliers/{supplierId}": {
+      "schema": {
+        "$ref": "#/entities/Supplier"
+      },
+      "description": "Managed supplier/vendor directory synced with purchase invoices."
     }
   }
 }
