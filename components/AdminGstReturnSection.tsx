@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   CheckCircle2,
   Copy,
@@ -17,13 +18,28 @@ import {
   Eye,
   FileJson,
   FileSpreadsheet,
+  Link2,
   RefreshCw,
+  Save,
   Settings2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { fetchAllCollectionDocs } from '@/lib/firestoreFetch';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
+import {
+  BUSINESS_DETAILS_COLLECTION,
+  BUSINESS_DETAILS_DOC_ID,
+  type BusinessDetailsRecord,
+  createDefaultBusinessDetails,
+  extractStateCodeFromGstin,
+  GST_PROFILE_STORAGE_KEY,
+  mergeProfileIntoBusinessDetails,
+  parseStoredGstProfile,
+  saveBusinessDetails,
+  toGstProfile,
+  writeCachedGstProfile,
+} from '@/lib/businessDetailsSchema';
 import { isoToDMY } from '@/components/DateInput';
 import {
   DEFAULT_SALE_RECIPIENT_GSTIN,
@@ -61,50 +77,24 @@ import { useAsyncError } from '@/hooks/use-async-error';
 
 interface AdminGstReturnSectionProps {
   adminToken: string | null;
+  adminUsername?: string;
+  businessDetails?: BusinessDetailsRecord | null;
+  businessDetailsLoaded?: boolean;
   onUnauthorized: () => void;
+  onBusinessDetailsSaved?: (record: BusinessDetailsRecord) => void;
+  onOpenBusinessDetails?: () => void;
 }
 
 type ReturnTab = 'gstr1' | 'gstr3b' | 'gstr2b';
 
-const PROFILE_STORAGE_KEY = 'ses_gst_profile_v1';
-
-function parseStoredProfile(raw: string | null): GstBusinessProfile {
-  if (!raw) return DEFAULT_GST_PROFILE;
-  try {
-    const parsed = JSON.parse(raw) as Partial<GstBusinessProfile>;
-    return {
-      gstin: typeof parsed.gstin === 'string' ? parsed.gstin.toUpperCase() : '',
-      legalName:
-        typeof parsed.legalName === 'string' && parsed.legalName.trim()
-          ? parsed.legalName
-          : DEFAULT_GST_PROFILE.legalName,
-      stateCode:
-        typeof parsed.stateCode === 'string' && parsed.stateCode.length === 2
-          ? parsed.stateCode
-          : '08',
-      defaultRecipientGstin:
-        typeof parsed.defaultRecipientGstin === 'string' &&
-        parsed.defaultRecipientGstin.trim()
-          ? parsed.defaultRecipientGstin.trim().toUpperCase()
-          : DEFAULT_GST_PROFILE.defaultRecipientGstin,
-      classifySalesAs:
-        parsed.classifySalesAs === 'b2b' ||
-        !(typeof parsed.defaultRecipientGstin === 'string' && parsed.defaultRecipientGstin.trim())
-          ? 'b2b'
-          : 'b2cs',
-      defaultHsn:
-        typeof parsed.defaultHsn === 'string' && parsed.defaultHsn.trim()
-          ? parsed.defaultHsn
-          : '9985',
-    };
-  } catch {
-    return DEFAULT_GST_PROFILE;
-  }
-}
-
 export function AdminGstReturnSection({
   adminToken,
+  adminUsername = 'admin',
+  businessDetails = null,
+  businessDetailsLoaded = false,
   onUnauthorized,
+  onBusinessDetailsSaved,
+  onOpenBusinessDetails,
 }: AdminGstReturnSectionProps) {
   const throwAsyncError = useAsyncError();
   const now = new Date();
@@ -141,14 +131,32 @@ export function AdminGstReturnSection({
     subscribeProfile,
     () => {
       try {
-        return window.localStorage.getItem(PROFILE_STORAGE_KEY);
+        return window.localStorage.getItem(GST_PROFILE_STORAGE_KEY);
       } catch {
         return null;
       }
     },
     () => null
   );
-  const profile = useMemo(() => parseStoredProfile(rawStoredProfile), [rawStoredProfile]);
+  const cachedProfile = useMemo(
+    () => parseStoredGstProfile(rawStoredProfile),
+    [rawStoredProfile]
+  );
+  const profile = useMemo<GstBusinessProfile>(
+    () => (businessDetails ? toGstProfile(businessDetails) : cachedProfile),
+    [businessDetails, cachedProfile]
+  );
+
+  // Draft editing state inside GST Profile panel (saved to Firestore on button click)
+  const [profileDraftOverride, setProfileDraftOverride] =
+    useState<GstBusinessProfile | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const profileDraft = profileDraftOverride ?? profile;
 
   // JSON Preview Modal
   const [previewState, setPreviewState] = useState<{
@@ -160,17 +168,117 @@ export function AdminGstReturnSection({
 
   const loading = refreshing || !hasLoaded;
 
-  const updateProfile = <K extends keyof GstBusinessProfile>(
+  const updateProfileDraft = <K extends keyof GstBusinessProfile>(
     key: K,
     value: GstBusinessProfile[K]
   ) => {
-    const next = { ...profile, [key]: value };
-    try {
-      window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage errors
+    setProfileFeedback(null);
+    setProfileDraftOverride((prev) => {
+      const current = prev ?? profile;
+      const next = { ...current, [key]: value };
+      if (key === 'gstin' && typeof value === 'string') {
+        const derivedState = extractStateCodeFromGstin(value);
+        if (derivedState && INDIAN_STATE_CODES.some((s) => s.code === derivedState)) {
+          next.stateCode = derivedState;
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSaveProfile = async () => {
+    const cleanGstin = profileDraft.gstin.trim().toUpperCase();
+    const cleanRecipientGstin = profileDraft.defaultRecipientGstin.trim().toUpperCase();
+    if (cleanGstin && !isValidGstin(cleanGstin)) {
+      setProfileFeedback({
+        type: 'error',
+        message: 'Enter a valid 15-character Business GSTIN before saving.',
+      });
+      return;
     }
-    profileListenersRef.current.forEach((l) => l());
+    if (cleanRecipientGstin && !isValidGstin(cleanRecipientGstin)) {
+      setProfileFeedback({
+        type: 'error',
+        message: 'Enter a valid 15-character Recipient GSTIN before saving.',
+      });
+      return;
+    }
+    if (!profileDraft.legalName.trim()) {
+      setProfileFeedback({
+        type: 'error',
+        message: 'Legal / Trade Name is required.',
+      });
+      return;
+    }
+
+    setSavingProfile(true);
+    setProfileFeedback(null);
+    try {
+      const ok = await verifyAdminSession();
+      if (!ok) return;
+
+      const baseForm = businessDetails
+        ? {
+            legalName: businessDetails.legalName,
+            tradeName: businessDetails.tradeName,
+            gstin: businessDetails.gstin,
+            pan: businessDetails.pan,
+            stateCode: businessDetails.stateCode,
+            district: businessDetails.district,
+            address: businessDetails.address,
+            pincode: businessDetails.pincode,
+            phone: businessDetails.phone,
+            email: businessDetails.email,
+            website: businessDetails.website,
+            defaultRecipientName: businessDetails.defaultRecipientName,
+            defaultRecipientGstin: businessDetails.defaultRecipientGstin,
+            classifySalesAs: businessDetails.classifySalesAs,
+            defaultHsn: businessDetails.defaultHsn,
+            bankName: businessDetails.bankName,
+            accountHolder: businessDetails.accountHolder,
+            accountNumber: businessDetails.accountNumber,
+            ifscCode: businessDetails.ifscCode,
+            branchName: businessDetails.branchName,
+          }
+        : createDefaultBusinessDetails();
+
+      const merged = mergeProfileIntoBusinessDetails(baseForm, {
+        ...profileDraft,
+        gstin: cleanGstin,
+        defaultRecipientGstin: cleanRecipientGstin,
+        legalName: profileDraft.legalName.trim(),
+      });
+
+      const saved = await saveBusinessDetails(
+        merged,
+        adminUsername,
+        businessDetails !== null
+      );
+      writeCachedGstProfile(toGstProfile(saved));
+      setProfileDraftOverride(null);
+      profileListenersRef.current.forEach((l) => l());
+      onBusinessDetailsSaved?.(saved);
+      setProfileFeedback({
+        type: 'success',
+        message: 'GST Profile saved and synced with Business Details.',
+      });
+    } catch (err) {
+      try {
+        handleFirestoreError(
+          err,
+          OperationType.WRITE,
+          `${BUSINESS_DETAILS_COLLECTION}/${BUSINESS_DETAILS_DOC_ID}`
+        );
+      } catch (wrapped) {
+        setProfileFeedback({
+          type: 'error',
+          message:
+            wrapped instanceof Error ? wrapped.message : 'Unable to save GST Profile.',
+        });
+      }
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const verifyAdminSession = useCallback(async (): Promise<boolean> => {
@@ -461,9 +569,17 @@ export function AdminGstReturnSection({
   }, [gstr2b.missingGstinPurchases]);
 
   const gstinTag = profile.gstin.trim().toUpperCase() || 'UNREGISTERED';
-  const ownGstinValid = !profile.gstin.trim() || isValidGstin(profile.gstin);
+  const ownGstinValid = !profileDraft.gstin.trim() || isValidGstin(profileDraft.gstin);
   const recipientGstinValid =
-    !profile.defaultRecipientGstin.trim() || isValidGstin(profile.defaultRecipientGstin);
+    !profileDraft.defaultRecipientGstin.trim() ||
+    isValidGstin(profileDraft.defaultRecipientGstin);
+  const profileDirty =
+    profileDraft.gstin !== profile.gstin ||
+    profileDraft.legalName !== profile.legalName ||
+    profileDraft.stateCode !== profile.stateCode ||
+    profileDraft.classifySalesAs !== profile.classifySalesAs ||
+    profileDraft.defaultRecipientGstin !== profile.defaultRecipientGstin ||
+    profileDraft.defaultHsn !== profile.defaultHsn;
 
   const currentDownloadMeta = useMemo(() => {
     if (activeTab === 'gstr1') {
@@ -723,140 +839,225 @@ export function AdminGstReturnSection({
           </div>
         </div>
 
-        {/* GST Business Profile Config */}
+        {/* GST Business Profile Config (linked to Business Details) */}
         {showProfileSettings && (
-          <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label
-                htmlFor="gst-own-gstin"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Your Business GSTIN
-              </label>
-              <input
-                id="gst-own-gstin"
-                type="text"
-                maxLength={15}
-                value={profile.gstin}
-                onChange={(e) => updateProfile('gstin', e.target.value.toUpperCase())}
-                placeholder="e.g. 08ABCDE1234F1Z5"
-                className={`w-full px-3 py-2 text-xs font-mono uppercase bg-white border rounded-lg ${
-                  ownGstinValid ? 'border-slate-300' : 'border-red-500'
-                }`}
-              />
-              {!ownGstinValid && (
-                <p className="mt-1 text-[11px] text-red-700">
-                  Enter a valid 15-character GSTIN format.
-                </p>
+          <div className="pt-4 border-t border-slate-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-3.5 py-2.5 bg-blue-50/70 border border-blue-200 rounded-lg">
+              <div className="flex items-center gap-2 text-xs text-blue-900">
+                <Link2 className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                <span>
+                  Linked to <strong>Business Details</strong>
+                  {businessDetailsLoaded && !businessDetails ? ' (not saved to cloud yet)' : ''}.
+                  Saving here updates both GST Profile and Business Details.
+                </span>
+              </div>
+              {onOpenBusinessDetails && (
+                <button
+                  type="button"
+                  onClick={onOpenBusinessDetails}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-900 whitespace-nowrap self-start sm:self-center cursor-pointer"
+                >
+                  Edit full details
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               )}
             </div>
 
-            <div>
-              <label
-                htmlFor="gst-legal-name"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Legal / Trade Name
-              </label>
-              <input
-                id="gst-legal-name"
-                type="text"
-                value={profile.legalName}
-                onChange={(e) => updateProfile('legalName', e.target.value)}
-                placeholder="Business legal name"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label
+                  htmlFor="gst-own-gstin"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Your Business GSTIN
+                </label>
+                <input
+                  id="gst-own-gstin"
+                  type="text"
+                  maxLength={15}
+                  value={profileDraft.gstin}
+                  onChange={(e) =>
+                    updateProfileDraft(
+                      'gstin',
+                      e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+                    )
+                  }
+                  placeholder="e.g. 08ABCDE1234F1Z5"
+                  className={`w-full px-3 py-2 text-xs font-mono uppercase bg-white border rounded-lg ${
+                    ownGstinValid ? 'border-slate-300' : 'border-red-500'
+                  }`}
+                />
+                {!ownGstinValid && (
+                  <p className="mt-1 text-[11px] text-red-700">
+                    Enter a valid 15-character GSTIN format.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gst-legal-name"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Legal / Trade Name
+                </label>
+                <input
+                  id="gst-legal-name"
+                  type="text"
+                  value={profileDraft.legalName}
+                  onChange={(e) => updateProfileDraft('legalName', e.target.value)}
+                  placeholder="Business legal name"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gst-state"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  State / Place of Supply
+                </label>
+                <select
+                  id="gst-state"
+                  value={profileDraft.stateCode}
+                  onChange={(e) => updateProfileDraft('stateCode', e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                >
+                  {INDIAN_STATE_CODES.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.code} — {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gst-classify"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  GSTR-1 Sale Classification
+                </label>
+                <select
+                  id="gst-classify"
+                  value={profileDraft.classifySalesAs}
+                  onChange={(e) =>
+                    updateProfileDraft(
+                      'classifySalesAs',
+                      e.target.value === 'b2b' ? 'b2b' : 'b2cs'
+                    )
+                  }
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                >
+                  <option value="b2cs">B2CS (Table 7 — Summary)</option>
+                  <option value="b2b">B2B Regular (Table 4A — GSTIN)</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gst-recipient-gstin"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Recipient GSTIN (for B2B Table 4A)
+                </label>
+                <input
+                  id="gst-recipient-gstin"
+                  type="text"
+                  maxLength={15}
+                  value={profileDraft.defaultRecipientGstin}
+                  onChange={(e) =>
+                    updateProfileDraft(
+                      'defaultRecipientGstin',
+                      e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+                    )
+                  }
+                  placeholder="e.g. Bank / Client GSTIN"
+                  className={`w-full px-3 py-2 text-xs font-mono uppercase bg-white border rounded-lg ${
+                    recipientGstinValid ? 'border-slate-300' : 'border-red-500'
+                  }`}
+                />
+                {!recipientGstinValid && (
+                  <p className="mt-1 text-[11px] text-red-700">
+                    Enter a valid 15-character recipient GSTIN.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gst-hsn"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Default HSN / SAC Code
+                </label>
+                <input
+                  id="gst-hsn"
+                  type="text"
+                  maxLength={8}
+                  value={profileDraft.defaultHsn}
+                  onChange={(e) =>
+                    updateProfileDraft(
+                      'defaultHsn',
+                      e.target.value.replace(/\D/g, '').slice(0, 8)
+                    )
+                  }
+                  placeholder="9985"
+                  className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                />
+              </div>
             </div>
 
-            <div>
-              <label
-                htmlFor="gst-state"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                State / Place of Supply
-              </label>
-              <select
-                id="gst-state"
-                value={profile.stateCode}
-                onChange={(e) => updateProfile('stateCode', e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-              >
-                {INDIAN_STATE_CODES.map((s) => (
-                  <option key={s.code} value={s.code}>
-                    {s.code} — {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-2">
+              <div className="text-xs">
+                {profileFeedback ? (
+                  <span
+                    role={profileFeedback.type === 'error' ? 'alert' : 'status'}
+                    className={`inline-flex items-center gap-1.5 font-medium ${
+                      profileFeedback.type === 'success'
+                        ? 'text-emerald-700'
+                        : 'text-red-700'
+                    }`}
+                  >
+                    {profileFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    {profileFeedback.message}
+                  </span>
+                ) : profileDirty ? (
+                  <span className="text-amber-700 font-medium">
+                    Unsaved changes — click Save GST Profile to apply &amp; sync.
+                  </span>
+                ) : null}
+              </div>
 
-            <div>
-              <label
-                htmlFor="gst-classify"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                GSTR-1 Sale Classification
-              </label>
-              <select
-                id="gst-classify"
-                value={profile.classifySalesAs}
-                onChange={(e) =>
-                  updateProfile(
-                    'classifySalesAs',
-                    e.target.value === 'b2b' ? 'b2b' : 'b2cs'
-                  )
-                }
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-              >
-                <option value="b2cs">B2CS (Table 7 — Summary)</option>
-                <option value="b2b">B2B Regular (Table 4A — GSTIN)</option>
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="gst-recipient-gstin"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Recipient GSTIN (for B2B Table 4A)
-              </label>
-              <input
-                id="gst-recipient-gstin"
-                type="text"
-                maxLength={15}
-                value={profile.defaultRecipientGstin}
-                onChange={(e) =>
-                  updateProfile('defaultRecipientGstin', e.target.value.toUpperCase())
-                }
-                placeholder="e.g. Bank / Client GSTIN"
-                className={`w-full px-3 py-2 text-xs font-mono uppercase bg-white border rounded-lg ${
-                  recipientGstinValid ? 'border-slate-300' : 'border-red-500'
-                }`}
-              />
-              {!recipientGstinValid && (
-                <p className="mt-1 text-[11px] text-red-700">
-                  Enter a valid 15-character recipient GSTIN.
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label
-                htmlFor="gst-hsn"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Default HSN / SAC Code
-              </label>
-              <input
-                id="gst-hsn"
-                type="text"
-                maxLength={8}
-                value={profile.defaultHsn}
-                onChange={(e) =>
-                  updateProfile('defaultHsn', e.target.value.replace(/\D/g, '').slice(0, 8))
-                }
-                placeholder="9985"
-                className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
-              />
+              <div className="flex items-center gap-2 shrink-0">
+                {profileDirty && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileDraftOverride(null);
+                      setProfileFeedback(null);
+                    }}
+                    disabled={savingProfile}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                  >
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleSaveProfile()}
+                  disabled={savingProfile}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer disabled:opacity-60"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {savingProfile ? 'Saving...' : 'Save GST Profile'}
+                </button>
+              </div>
             </div>
           </div>
         )}

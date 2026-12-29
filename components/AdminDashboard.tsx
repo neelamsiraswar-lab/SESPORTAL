@@ -76,7 +76,14 @@ import {
   type RegistrationStatus,
   roundCurrency,
 } from '@/lib/registrationSchema';
+import { AdminBusinessDetailsSection } from '@/components/AdminBusinessDetailsSection';
 import { AdminGstReturnSection } from '@/components/AdminGstReturnSection';
+import {
+  BUSINESS_DETAILS_COLLECTION,
+  BUSINESS_DETAILS_DOC_ID,
+  type BusinessDetailsRecord,
+  fetchBusinessDetails,
+} from '@/lib/businessDetailsSchema';
 import {
   AdminPurchasesSection,
   type AdminPurchasesSectionHandle,
@@ -240,6 +247,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [deleteBranchTarget, setDeleteBranchTarget] = useState<BranchRecord | null>(null);
   const [deletingBranch, setDeletingBranch] = useState(false);
 
+  // Business Details (linked with GST Profile)
+  const [businessDetails, setBusinessDetails] = useState<BusinessDetailsRecord | null>(null);
+  const [businessDetailsLoaded, setBusinessDetailsLoaded] = useState(false);
+
   // Pagination state (client-side slices over loaded records)
   const [regPage, setRegPage] = useState(1);
   const [regPageSize, setRegPageSize] = useState(10);
@@ -379,6 +390,33 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       active = false;
     };
   }, [isAuthenticated, adminToken, throwAsyncError]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !adminToken) return;
+    let active = true;
+    fetchBusinessDetails()
+      .then((rec) => {
+        if (!active) return;
+        setBusinessDetails(rec);
+        setBusinessDetailsLoaded(true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setBusinessDetailsLoaded(true);
+        try {
+          handleFirestoreError(
+            err,
+            OperationType.GET,
+            `${BUSINESS_DETAILS_COLLECTION}/${BUSINESS_DETAILS_DOC_ID}`
+          );
+        } catch {
+          // Non-fatal on initial load; section will still allow manual retry/save
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, adminToken]);
 
   useEffect(() => {
     if (section !== 'users' || !isAuthenticated || !adminToken || usersLoaded) return;
@@ -1344,6 +1382,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     purchases: { breadcrumb: 'Purchase Invoice', title: 'Purchase Invoice' },
     suppliers: { breadcrumb: 'Suppliers', title: 'Suppliers Directory' },
     gst_return: { breadcrumb: 'GST Return', title: 'GST Return Filing' },
+    business_details: { breadcrumb: 'Business Details', title: 'Business Details' },
     users: { breadcrumb: 'User Management', title: 'User Management' },
   };
   const currentMeta = sectionMeta[section];
@@ -1409,7 +1448,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 <Plus className="w-3.5 h-3.5" />
                 Add Supplier
               </button>
-            ) : section === 'gst_return' ? null : (
+            ) : section === 'gst_return' || section === 'business_details' ? null : (
               <button
                 type="button"
                 onClick={onNavigateRegister}
@@ -2180,7 +2219,28 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       ) : section === 'gst_return' ? (
         <AdminGstReturnSection
           adminToken={adminToken}
+          adminUsername={adminUsername || 'admin'}
+          businessDetails={businessDetails}
+          businessDetailsLoaded={businessDetailsLoaded}
           onUnauthorized={logoutAdmin}
+          onBusinessDetailsSaved={(saved) => {
+            setBusinessDetails(saved);
+            setBusinessDetailsLoaded(true);
+          }}
+          onOpenBusinessDetails={() => setSection('business_details')}
+        />
+      ) : section === 'business_details' ? (
+        <AdminBusinessDetailsSection
+          adminToken={adminToken}
+          adminUsername={adminUsername || 'admin'}
+          initialRecord={businessDetails}
+          initialLoaded={businessDetailsLoaded}
+          onUnauthorized={logoutAdmin}
+          onSaved={(saved) => {
+            setBusinessDetails(saved);
+            setBusinessDetailsLoaded(true);
+          }}
+          onOpenGstReturn={() => setSection('gst_return')}
         />
       ) : section === 'branches' ? (
         /* Branch Code Management Panel */

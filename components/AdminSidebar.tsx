@@ -5,6 +5,7 @@ import {
   Building2,
   FilePlus2,
   FileSpreadsheet,
+  Landmark,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -23,6 +24,7 @@ export type AdminSidebarSection =
   | 'purchases'
   | 'suppliers'
   | 'gst_return'
+  | 'business_details'
   | 'users';
 
 interface NavEntry {
@@ -104,6 +106,11 @@ export function AdminSidebar({
       id: 'gst_return',
       label: 'GST Return',
       icon: ReceiptText,
+    },
+    {
+      id: 'business_details',
+      label: 'Business Details',
+      icon: Landmark,
     },
     {
       id: 'users',

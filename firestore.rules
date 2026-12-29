@@ -322,6 +322,85 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // Business Details Validation Blueprint (Singleton doc 'primary')
+    // -------------------------------------------------------------------------
+    function isValidBusinessDetails(data) {
+      return data.keys().hasAll([
+        'legalName',
+        'tradeName',
+        'gstin',
+        'pan',
+        'stateCode',
+        'district',
+        'address',
+        'pincode',
+        'phone',
+        'email',
+        'website',
+        'defaultRecipientName',
+        'defaultRecipientGstin',
+        'classifySalesAs',
+        'defaultHsn',
+        'bankName',
+        'accountHolder',
+        'accountNumber',
+        'ifscCode',
+        'branchName',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'legalName',
+        'tradeName',
+        'gstin',
+        'pan',
+        'stateCode',
+        'district',
+        'address',
+        'pincode',
+        'phone',
+        'email',
+        'website',
+        'defaultRecipientName',
+        'defaultRecipientGstin',
+        'classifySalesAs',
+        'defaultHsn',
+        'bankName',
+        'accountHolder',
+        'accountNumber',
+        'ifscCode',
+        'branchName',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.legalName is string && data.legalName.size() >= 1 && data.legalName.size() <= 150 &&
+      data.tradeName is string && data.tradeName.size() <= 150 &&
+      data.gstin is string && data.gstin.size() <= 15 && data.gstin.matches('^[a-zA-Z0-9]*$') &&
+      data.pan is string && data.pan.size() <= 10 && data.pan.matches('^[a-zA-Z0-9]*$') &&
+      data.stateCode is string && data.stateCode.size() == 2 && data.stateCode.matches('^[0-9]{2}$') &&
+      data.district is string && data.district.size() <= 100 && data.district.matches('^[a-zA-Z0-9\\s\\-.,/&()]*$') &&
+      data.address is string && data.address.size() <= 300 &&
+      data.pincode is string && data.pincode.size() <= 6 && data.pincode.matches('^[0-9]*$') &&
+      data.phone is string && data.phone.size() <= 20 && data.phone.matches('^[0-9+\\-\\s()]*$') &&
+      data.email is string && data.email.size() <= 120 &&
+      data.website is string && data.website.size() <= 150 &&
+      data.defaultRecipientName is string && data.defaultRecipientName.size() <= 150 &&
+      data.defaultRecipientGstin is string && data.defaultRecipientGstin.size() <= 15 && data.defaultRecipientGstin.matches('^[a-zA-Z0-9]*$') &&
+      data.classifySalesAs is string && data.classifySalesAs in ['b2b', 'b2cs'] &&
+      data.defaultHsn is string && data.defaultHsn.size() <= 8 && data.defaultHsn.matches('^[0-9]*$') &&
+      data.bankName is string && data.bankName.size() <= 150 &&
+      data.accountHolder is string && data.accountHolder.size() <= 150 &&
+      data.accountNumber is string && data.accountNumber.size() <= 32 && data.accountNumber.matches('^[a-zA-Z0-9\\s\\-]*$') &&
+      data.ifscCode is string && data.ifscCode.size() <= 11 && data.ifscCode.matches('^[a-zA-Z0-9]*$') &&
+      data.branchName is string && data.branchName.size() <= 150 &&
+      data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 64 && data.updatedBy.matches('^[a-zA-Z0-9_.\\-]+$') &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
     // Collection: /registrations/{registrationId}
     // -------------------------------------------------------------------------
     match /registrations/{registrationId} {
@@ -536,6 +615,51 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(supplierId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /businessDetails/{detailId} (Business Profile Singleton)
+    // -------------------------------------------------------------------------
+    match /businessDetails/{detailId} {
+      allow get: if isValidId(detailId);
+
+      allow list: if request.query.limit != null && request.query.limit <= 10;
+
+      allow create: if detailId == 'primary' &&
+        isValidBusinessDetails(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if detailId == 'primary' &&
+        isValidBusinessDetails(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'legalName',
+          'tradeName',
+          'gstin',
+          'pan',
+          'stateCode',
+          'district',
+          'address',
+          'pincode',
+          'phone',
+          'email',
+          'website',
+          'defaultRecipientName',
+          'defaultRecipientGstin',
+          'classifySalesAs',
+          'defaultHsn',
+          'bankName',
+          'accountHolder',
+          'accountNumber',
+          'ifscCode',
+          'branchName',
+          'updatedBy',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
     }
   }
 }
