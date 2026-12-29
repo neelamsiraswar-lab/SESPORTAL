@@ -24,19 +24,15 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  collection,
   deleteDoc,
   doc,
   getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
   serverTimestamp,
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { fetchAllCollectionDocs } from '@/lib/firestoreFetch';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 import { DateInput } from '@/components/DateInput';
 import { DistrictCombobox } from '@/components/DistrictCombobox';
@@ -156,20 +152,19 @@ export const AdminPurchasesSection = forwardRef<
     try {
       const ok = await verifyAdminSession();
       if (!ok) return;
-      const [snap, supSnap] = await Promise.all([
-        getDocs(
-          query(collection(db, 'purchases'), orderBy('createdAt', 'desc'), limit(200))
-        ),
-        getDocs(query(collection(db, 'suppliers'), orderBy('name', 'asc'), limit(200))),
+      const [rows, supRows] = await Promise.all([
+        fetchAllCollectionDocs<PurchaseRecord>('purchases'),
+        fetchAllCollectionDocs<SupplierRecord>('suppliers'),
       ]);
-      const rows: PurchaseRecord[] = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<PurchaseRecord, 'id'>),
-      }));
-      const supRows: SupplierRecord[] = supSnap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<SupplierRecord, 'id'>),
-      }));
+      rows.sort((a, b) => {
+        const aMs = a.createdAt?.toMillis?.() ?? 0;
+        const bMs = b.createdAt?.toMillis?.() ?? 0;
+        if (bMs !== aMs) return bMs - aMs;
+        const dateCmp = (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
+        if (dateCmp !== 0) return dateCmp;
+        return (b.billNo || '').localeCompare(a.billNo || '');
+      });
+      supRows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
       setPurchases(rows);
       setSavedSuppliers(supRows);
       setHasLoaded(true);
@@ -188,21 +183,20 @@ export const AdminPurchasesSection = forwardRef<
     if (!adminToken) return;
     let active = true;
     Promise.all([
-      getDocs(
-        query(collection(db, 'purchases'), orderBy('createdAt', 'desc'), limit(200))
-      ),
-      getDocs(query(collection(db, 'suppliers'), orderBy('name', 'asc'), limit(200))),
+      fetchAllCollectionDocs<PurchaseRecord>('purchases'),
+      fetchAllCollectionDocs<SupplierRecord>('suppliers'),
     ])
-      .then(([snap, supSnap]) => {
+      .then(([rows, supRows]) => {
         if (!active) return;
-        const rows: PurchaseRecord[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<PurchaseRecord, 'id'>),
-        }));
-        const supRows: SupplierRecord[] = supSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<SupplierRecord, 'id'>),
-        }));
+        rows.sort((a, b) => {
+          const aMs = a.createdAt?.toMillis?.() ?? 0;
+          const bMs = b.createdAt?.toMillis?.() ?? 0;
+          if (bMs !== aMs) return bMs - aMs;
+          const dateCmp = (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
+          if (dateCmp !== 0) return dateCmp;
+          return (b.billNo || '').localeCompare(a.billNo || '');
+        });
+        supRows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
         setPurchases(rows);
         setSavedSuppliers(supRows);
         setHasLoaded(true);
@@ -542,7 +536,10 @@ export const AdminPurchasesSection = forwardRef<
       }
       const aMs = a.createdAt?.toMillis?.() ?? 0;
       const bMs = b.createdAt?.toMillis?.() ?? 0;
-      return bMs - aMs;
+      if (bMs !== aMs) return bMs - aMs;
+      const dateCmp = (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (b.billNo || '').localeCompare(a.billNo || '');
     });
     return sorted;
   }, [purchases, search, districtFilter, paymentFilter, dateFrom, dateTo, sortBy]);
@@ -565,11 +562,11 @@ export const AdminPurchasesSection = forwardRef<
     let pendingCount = 0;
 
     for (const p of filteredPurchases) {
-      taxable += p.taxableValue || 0;
-      totalGst += (p.cgst || 0) + (p.sgst || 0) + (p.igst || 0);
-      total += p.totalValue || 0;
-      paidAmount += p.paidAmount || 0;
-      remainingAmount += p.remainingAmount || 0;
+      taxable += Number(p.taxableValue) || 0;
+      totalGst += (Number(p.cgst) || 0) + (Number(p.sgst) || 0) + (Number(p.igst) || 0);
+      total += Number(p.totalValue) || 0;
+      paidAmount += Number(p.paidAmount) || 0;
+      remainingAmount += Number(p.remainingAmount) || 0;
       if (p.paymentStatus === 'paid') paidCount += 1;
       else if (p.paymentStatus === 'partial') partialCount += 1;
       else pendingCount += 1;
@@ -1021,6 +1018,29 @@ export const AdminPurchasesSection = forwardRef<
                     );
                   })}
                 </tbody>
+                <tfoot className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
+                  <tr>
+                    <td colSpan={6} className="py-3 px-4 whitespace-nowrap">
+                      Total ({kpis.count} purchase{kpis.count === 1 ? '' : 's'})
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatCurrency(kpis.taxable)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatCurrency(kpis.totalGst)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap text-blue-700">
+                      {formatCurrency(kpis.total)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap text-emerald-700">
+                      {formatCurrency(kpis.paidAmount)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap text-amber-700">
+                      {formatCurrency(kpis.remainingAmount)}
+                    </td>
+                    <td colSpan={2} />
+                  </tr>
+                </tfoot>
               </table>
             </div>
             <TablePagination

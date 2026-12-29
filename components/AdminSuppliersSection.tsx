@@ -25,19 +25,15 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  collection,
   deleteDoc,
   doc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
   serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { fetchAllCollectionDocs } from '@/lib/firestoreFetch';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 import { isoToDMY } from '@/components/DateInput';
 import { DistrictCombobox } from '@/components/DistrictCombobox';
@@ -138,20 +134,17 @@ export const AdminSuppliersSection = forwardRef<
     try {
       const ok = await verifyAdminSession();
       if (!ok) return;
-      const [supSnap, purSnap] = await Promise.all([
-        getDocs(query(collection(db, 'suppliers'), orderBy('name', 'asc'), limit(200))),
-        getDocs(
-          query(collection(db, 'purchases'), orderBy('createdAt', 'desc'), limit(200))
-        ),
+      const [supRows, purRows] = await Promise.all([
+        fetchAllCollectionDocs<SupplierRecord>('suppliers'),
+        fetchAllCollectionDocs<PurchaseRecord>('purchases'),
       ]);
-      const supRows: SupplierRecord[] = supSnap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<SupplierRecord, 'id'>),
-      }));
-      const purRows: PurchaseRecord[] = purSnap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<PurchaseRecord, 'id'>),
-      }));
+      supRows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      purRows.sort((a, b) => {
+        const aMs = a.createdAt?.toMillis?.() ?? 0;
+        const bMs = b.createdAt?.toMillis?.() ?? 0;
+        if (bMs !== aMs) return bMs - aMs;
+        return (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
+      });
       setSuppliers(supRows);
       setPurchases(purRows);
       setHasLoaded(true);
@@ -170,21 +163,18 @@ export const AdminSuppliersSection = forwardRef<
     if (!adminToken) return;
     let active = true;
     Promise.all([
-      getDocs(query(collection(db, 'suppliers'), orderBy('name', 'asc'), limit(200))),
-      getDocs(
-        query(collection(db, 'purchases'), orderBy('createdAt', 'desc'), limit(200))
-      ),
+      fetchAllCollectionDocs<SupplierRecord>('suppliers'),
+      fetchAllCollectionDocs<PurchaseRecord>('purchases'),
     ])
-      .then(([supSnap, purSnap]) => {
+      .then(([supRows, purRows]) => {
         if (!active) return;
-        const supRows: SupplierRecord[] = supSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<SupplierRecord, 'id'>),
-        }));
-        const purRows: PurchaseRecord[] = purSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<PurchaseRecord, 'id'>),
-        }));
+        supRows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        purRows.sort((a, b) => {
+          const aMs = a.createdAt?.toMillis?.() ?? 0;
+          const bMs = b.createdAt?.toMillis?.() ?? 0;
+          if (bMs !== aMs) return bMs - aMs;
+          return (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
+        });
         setSuppliers(supRows);
         setPurchases(purRows);
         setHasLoaded(true);

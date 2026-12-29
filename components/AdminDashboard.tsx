@@ -35,17 +35,14 @@ import {
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
-  startAfter,
   updateDoc,
   writeBatch,
-  type QueryDocumentSnapshot,
-  type DocumentData,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { fetchAllCollectionDocs } from '@/lib/firestoreFetch';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 import { DateInput } from '@/components/DateInput';
 import { billLockDocId } from '@/lib/billUniqueness';
@@ -147,11 +144,8 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
 
   // Ledger state
   const [records, setRecords] = useState<RegistrationRecord[]>([]);
-  const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
-  const [hasMore, setHasMore] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -236,7 +230,6 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [userPage, setUserPage] = useState(1);
   const [userPageSize, setUserPageSize] = useState(10);
 
-  const PAGE_SIZE = 100;
   const loading = refreshing || (isAuthenticated && !hasLoaded);
   const usersLoading =
     usersRefreshing || (section === 'users' && isAuthenticated && !usersLoaded && !usersError);
@@ -259,19 +252,16 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         return;
       }
 
-      const q = query(
-        collection(db, collectionPath),
-        orderBy('createdAt', 'desc'),
-        limit(PAGE_SIZE)
-      );
-      const snap = await getDocs(q);
-      const rows: RegistrationRecord[] = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<RegistrationRecord, 'id'>),
-      }));
+      const rows = await fetchAllCollectionDocs<RegistrationRecord>(collectionPath);
+      rows.sort((a, b) => {
+        const aMs = a.createdAt?.toMillis?.() ?? 0;
+        const bMs = b.createdAt?.toMillis?.() ?? 0;
+        if (bMs !== aMs) return bMs - aMs;
+        const dateCmp = (b.invoiceDate || '').localeCompare(a.invoiceDate || '');
+        if (dateCmp !== 0) return dateCmp;
+        return (b.billNo || '').localeCompare(a.billNo || '');
+      });
       setRecords(rows);
-      setLastDoc(snap.docs[snap.docs.length - 1] ?? null);
-      setHasMore(snap.docs.length === PAGE_SIZE);
       setHasLoaded(true);
     } catch (err) {
       try {
@@ -341,55 +331,22 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     }
   }, [isAuthenticated, adminToken, logoutAdmin]);
 
-  const fetchMoreRegistrations = async () => {
-    if (!lastDoc || !isAuthenticated || !adminToken) return;
-    setLoadingMore(true);
-    const collectionPath = 'registrations';
-    try {
-      const q = query(
-        collection(db, collectionPath),
-        orderBy('createdAt', 'desc'),
-        startAfter(lastDoc),
-        limit(PAGE_SIZE)
-      );
-      const snap = await getDocs(q);
-      const nextRows: RegistrationRecord[] = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<RegistrationRecord, 'id'>),
-      }));
-      setRecords((prev) => [...prev, ...nextRows]);
-      setLastDoc(snap.docs[snap.docs.length - 1] ?? null);
-      setHasMore(snap.docs.length === PAGE_SIZE);
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.LIST, collectionPath);
-      } catch (wrapped) {
-        throwAsyncError(wrapped);
-      }
-    } finally {
-      setLoadingMore(false);
-    }
-  };
-
   useEffect(() => {
     if (!isAuthenticated || !adminToken) return;
     let active = true;
     const collectionPath = 'registrations';
-    const q = query(
-      collection(db, collectionPath),
-      orderBy('createdAt', 'desc'),
-      limit(PAGE_SIZE)
-    );
-    getDocs(q)
-      .then((snap) => {
+    fetchAllCollectionDocs<RegistrationRecord>(collectionPath)
+      .then((rows) => {
         if (!active) return;
-        const rows: RegistrationRecord[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<RegistrationRecord, 'id'>),
-        }));
+        rows.sort((a, b) => {
+          const aMs = a.createdAt?.toMillis?.() ?? 0;
+          const bMs = b.createdAt?.toMillis?.() ?? 0;
+          if (bMs !== aMs) return bMs - aMs;
+          const dateCmp = (b.invoiceDate || '').localeCompare(a.invoiceDate || '');
+          if (dateCmp !== 0) return dateCmp;
+          return (b.billNo || '').localeCompare(a.billNo || '');
+        });
         setRecords(rows);
-        setLastDoc(snap.docs[snap.docs.length - 1] ?? null);
-        setHasMore(snap.docs.length === PAGE_SIZE);
         setHasLoaded(true);
       })
       .catch((err) => {
@@ -964,7 +921,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       }
       const aMs = a.createdAt?.toMillis?.() ?? 0;
       const bMs = b.createdAt?.toMillis?.() ?? 0;
-      return bMs - aMs;
+      if (bMs !== aMs) return bMs - aMs;
+      const dateCmp = (b.invoiceDate || '').localeCompare(a.invoiceDate || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (b.billNo || '').localeCompare(a.billNo || '');
     });
 
     return sorted;
@@ -989,12 +949,12 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     let pendingCount = 0;
     let totalRemainingAmount = 0;
     for (const r of filteredRecords) {
-      const rowTotal = r.totalValue || 0;
+      const rowTotal = Number(r.totalValue) || 0;
       const settlement = getBillSettlement(r);
-      taxable += r.taxableValue || 0;
-      cgst += r.cgst || 0;
-      sgst += r.sgst || 0;
-      igst += r.igst || 0;
+      taxable += Number(r.taxableValue) || 0;
+      cgst += Number(r.cgst) || 0;
+      sgst += Number(r.sgst) || 0;
+      igst += Number(r.igst) || 0;
       total += rowTotal;
       totalPaidAmount += settlement.paidAmount;
       totalRemainingAmount += settlement.remainingAmount;
@@ -1006,11 +966,17 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         pendingCount += 1;
       }
     }
+    const rCgst = roundCurrency(cgst);
+    const rSgst = roundCurrency(sgst);
+    const rIgst = roundCurrency(igst);
     return {
       count: filteredRecords.length,
-      taxable,
-      totalGst: cgst + sgst + igst,
-      total,
+      taxable: roundCurrency(taxable),
+      cgst: rCgst,
+      sgst: rSgst,
+      igst: rIgst,
+      totalGst: roundCurrency(rCgst + rSgst + rIgst),
+      total: roundCurrency(total),
       paidCount,
       totalPaidAmount: roundCurrency(totalPaidAmount),
       partialCount,
@@ -2132,6 +2098,35 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                         </tr>
                       ))}
                     </tbody>
+                    <tfoot className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
+                      <tr>
+                        <td colSpan={11} className="py-3 px-3.5 whitespace-nowrap">
+                          Total ({kpis.count} invoice{kpis.count === 1 ? '' : 's'})
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrency(kpis.taxable)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrency(kpis.cgst)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrency(kpis.sgst)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrency(kpis.igst)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-mono tabular-nums whitespace-nowrap text-blue-700">
+                          {formatCurrency(kpis.total)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-mono tabular-nums whitespace-nowrap text-emerald-700">
+                          {formatCurrency(kpis.totalPaidAmount)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-mono tabular-nums whitespace-nowrap text-amber-700">
+                          {formatCurrency(kpis.totalRemainingAmount)}
+                        </td>
+                        <td colSpan={4} />
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
 
@@ -2143,9 +2138,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                   itemLabel="bills"
                   onPageChange={setRegPage}
                   onPageSizeChange={setRegPageSize}
-                  hasMoreFromServer={hasMore}
-                  loadingMore={loadingMore}
-                  onLoadMore={() => void fetchMoreRegistrations()}
+                  hasMoreFromServer={false}
                 />
               </>
             )}

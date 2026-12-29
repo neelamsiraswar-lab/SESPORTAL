@@ -15,8 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { fetchAllCollectionDocs } from '@/lib/firestoreFetch';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 import { isoToDMY } from '@/components/DateInput';
 import {
@@ -24,6 +23,7 @@ import {
   DEFAULT_SALE_RECIPIENT_NAME,
   formatCurrency,
   type RegistrationRecord,
+  roundCurrency,
 } from '@/lib/registrationSchema';
 import { type PurchaseRecord } from '@/lib/purchaseSchema';
 import {
@@ -48,6 +48,7 @@ import {
   isValidGstin,
   matchesQuarterPeriod,
   matchesReturnPeriod,
+  normalizeDateToIso,
 } from '@/lib/gstReturn';
 import { useAsyncError } from '@/hooks/use-async-error';
 
@@ -171,26 +172,12 @@ export function AdminGstReturnSection({
     try {
       const ok = await verifyAdminSession();
       if (!ok) return;
-      const [salesSnap, purSnap] = await Promise.all([
-        getDocs(
-          query(collection(db, 'registrations'), orderBy('createdAt', 'desc'), limit(200))
-        ),
-        getDocs(
-          query(collection(db, 'purchases'), orderBy('createdAt', 'desc'), limit(200))
-        ),
+      const [salesRows, purRows] = await Promise.all([
+        fetchAllCollectionDocs<RegistrationRecord>('registrations'),
+        fetchAllCollectionDocs<PurchaseRecord>('purchases'),
       ]);
-      setSales(
-        salesSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<RegistrationRecord, 'id'>),
-        }))
-      );
-      setPurchases(
-        purSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<PurchaseRecord, 'id'>),
-        }))
-      );
+      setSales(salesRows);
+      setPurchases(purRows);
       setHasLoaded(true);
     } catch (err) {
       try {
@@ -207,27 +194,13 @@ export function AdminGstReturnSection({
     if (!adminToken) return;
     let active = true;
     Promise.all([
-      getDocs(
-        query(collection(db, 'registrations'), orderBy('createdAt', 'desc'), limit(200))
-      ),
-      getDocs(
-        query(collection(db, 'purchases'), orderBy('createdAt', 'desc'), limit(200))
-      ),
+      fetchAllCollectionDocs<RegistrationRecord>('registrations'),
+      fetchAllCollectionDocs<PurchaseRecord>('purchases'),
     ])
-      .then(([salesSnap, purSnap]) => {
+      .then(([salesRows, purRows]) => {
         if (!active) return;
-        setSales(
-          salesSnap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<RegistrationRecord, 'id'>),
-          }))
-        );
-        setPurchases(
-          purSnap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<PurchaseRecord, 'id'>),
-          }))
-        );
+        setSales(salesRows);
+        setPurchases(purRows);
         setHasLoaded(true);
       })
       .catch((err) => {
@@ -260,10 +233,12 @@ export function AdminGstReturnSection({
       String(currentYear + 1),
     ]);
     sales.forEach((s) => {
-      if (s.invoiceDate?.length >= 4) years.add(s.invoiceDate.slice(0, 4));
+      const iso = normalizeDateToIso(s.invoiceDate);
+      if (iso.length >= 4 && /^\d{4}/.test(iso)) years.add(iso.slice(0, 4));
     });
     purchases.forEach((p) => {
-      if (p.purchaseDate?.length >= 4) years.add(p.purchaseDate.slice(0, 4));
+      const iso = normalizeDateToIso(p.purchaseDate);
+      if (iso.length >= 4 && /^\d{4}/.test(iso)) years.add(iso.slice(0, 4));
     });
     return Array.from(years).sort((a, b) => b.localeCompare(a));
   }, [sales, purchases, currentYear]);
@@ -276,19 +251,21 @@ export function AdminGstReturnSection({
       defaultFyStart + 1,
     ]);
     sales.forEach((s) => {
-      if (s.invoiceDate?.length >= 7) {
-        const y = Number(s.invoiceDate.slice(0, 4));
-        const m = Number(s.invoiceDate.slice(5, 7));
-        if (Number.isFinite(y) && Number.isFinite(m)) {
+      const iso = normalizeDateToIso(s.invoiceDate);
+      if (iso.length >= 7) {
+        const y = Number(iso.slice(0, 4));
+        const m = Number(iso.slice(5, 7));
+        if (Number.isFinite(y) && Number.isFinite(m) && m >= 1 && m <= 12) {
           starts.add(getFinancialYearStart(y, m));
         }
       }
     });
     purchases.forEach((p) => {
-      if (p.purchaseDate?.length >= 7) {
-        const y = Number(p.purchaseDate.slice(0, 4));
-        const m = Number(p.purchaseDate.slice(5, 7));
-        if (Number.isFinite(y) && Number.isFinite(m)) {
+      const iso = normalizeDateToIso(p.purchaseDate);
+      if (iso.length >= 7) {
+        const y = Number(iso.slice(0, 4));
+        const m = Number(iso.slice(5, 7));
+        if (Number.isFinite(y) && Number.isFinite(m) && m >= 1 && m <= 12) {
           starts.add(getFinancialYearStart(y, m));
         }
       }
@@ -351,6 +328,113 @@ export function AdminGstReturnSection({
     () => buildGstr2bSummary(periodPurchases, profile, fp),
     [periodPurchases, profile, fp]
   );
+
+  const b2bTotals = useMemo(() => {
+    let taxableValue = 0;
+    let igst = 0;
+    let cgst = 0;
+    let sgst = 0;
+    let totalValue = 0;
+    for (const inv of gstr1.b2bInvoices) {
+      taxableValue += Number(inv.taxableValue) || 0;
+      igst += Number(inv.igst) || 0;
+      cgst += Number(inv.cgst) || 0;
+      sgst += Number(inv.sgst) || 0;
+      totalValue += Number(inv.totalValue) || 0;
+    }
+    return {
+      taxableValue: roundCurrency(taxableValue),
+      igst: roundCurrency(igst),
+      cgst: roundCurrency(cgst),
+      sgst: roundCurrency(sgst),
+      totalValue: roundCurrency(totalValue),
+    };
+  }, [gstr1.b2bInvoices]);
+
+  const b2csTotals = useMemo(() => {
+    let count = 0;
+    let txval = 0;
+    let iamt = 0;
+    let camt = 0;
+    let samt = 0;
+    for (const g of gstr1.b2csGroups) {
+      count += g.count;
+      txval += g.txval;
+      iamt += g.iamt;
+      camt += g.camt;
+      samt += g.samt;
+    }
+    return {
+      count,
+      txval: roundCurrency(txval),
+      iamt: roundCurrency(iamt),
+      camt: roundCurrency(camt),
+      samt: roundCurrency(samt),
+    };
+  }, [gstr1.b2csGroups]);
+
+  const hsnTotals = useMemo(() => {
+    let qty = 0;
+    let txval = 0;
+    let iamt = 0;
+    let camt = 0;
+    let samt = 0;
+    let val = 0;
+    for (const h of gstr1.hsnRows) {
+      qty += h.qty;
+      txval += h.txval;
+      iamt += h.iamt;
+      camt += h.camt;
+      samt += h.samt;
+      val += h.val;
+    }
+    return {
+      qty,
+      txval: roundCurrency(txval),
+      iamt: roundCurrency(iamt),
+      camt: roundCurrency(camt),
+      samt: roundCurrency(samt),
+      val: roundCurrency(val),
+    };
+  }, [gstr1.hsnRows]);
+
+  const gstr2bEligibleTotals = useMemo(() => {
+    let taxableValue = 0;
+    let igst = 0;
+    let cgst = 0;
+    let sgst = 0;
+    let totalValue = 0;
+    for (const p of gstr2b.eligiblePurchases) {
+      taxableValue += Number(p.taxableValue) || 0;
+      igst += Number(p.igst) || 0;
+      cgst += Number(p.cgst) || 0;
+      sgst += Number(p.sgst) || 0;
+      totalValue += Number(p.totalValue) || 0;
+    }
+    return {
+      taxableValue: roundCurrency(taxableValue),
+      igst: roundCurrency(igst),
+      cgst: roundCurrency(cgst),
+      sgst: roundCurrency(sgst),
+      totalValue: roundCurrency(totalValue),
+    };
+  }, [gstr2b.eligiblePurchases]);
+
+  const gstr2bMissingTotals = useMemo(() => {
+    let taxableValue = 0;
+    let totalTax = 0;
+    let totalValue = 0;
+    for (const p of gstr2b.missingGstinPurchases) {
+      taxableValue += Number(p.taxableValue) || 0;
+      totalTax += (Number(p.igst) || 0) + (Number(p.cgst) || 0) + (Number(p.sgst) || 0);
+      totalValue += Number(p.totalValue) || 0;
+    }
+    return {
+      taxableValue: roundCurrency(taxableValue),
+      totalTax: roundCurrency(totalTax),
+      totalValue: roundCurrency(totalValue),
+    };
+  }, [gstr2b.missingGstinPurchases]);
 
   const gstinTag = profile.gstin.trim().toUpperCase() || 'UNREGISTERED';
   const ownGstinValid = !profile.gstin.trim() || isValidGstin(profile.gstin);
@@ -992,6 +1076,28 @@ export function AdminGstReturnSection({
                       );
                     })}
                   </tbody>
+                  <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold text-slate-900">
+                    <tr>
+                      <td colSpan={5} className="py-2.5 px-4 whitespace-nowrap">
+                        Total ({gstr1.b2bInvoices.length} invoice{gstr1.b2bInvoices.length === 1 ? '' : 's'})
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(b2bTotals.taxableValue)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(b2bTotals.igst)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(b2bTotals.cgst)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(b2bTotals.sgst)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(b2bTotals.totalValue)}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </section>
@@ -1016,9 +1122,15 @@ export function AdminGstReturnSection({
               </div>
 
               {gstr1.invoiceCount === 0 ? (
-                <p className="p-8 text-center text-xs text-slate-500">
-                  No sale invoices recorded for {fp}.
-                </p>
+                <div className="p-8 text-center text-xs text-slate-500 space-y-1">
+                  <p>No sale invoices recorded for {fp}.</p>
+                  {sales.length > 0 && (
+                    <p className="text-slate-600">
+                      Found <strong className="font-mono">{sales.length}</strong> total sale invoice
+                      {sales.length === 1 ? '' : 's'} in other periods — switch Month, Quarter, or Financial Year above to view them.
+                    </p>
+                  )}
+                </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -1060,6 +1172,28 @@ export function AdminGstReturnSection({
                         </tr>
                       ))}
                     </tbody>
+                    <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold text-slate-900">
+                      <tr>
+                        <td colSpan={3} className="py-2.5 px-4 whitespace-nowrap">
+                          Total
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                          {b2csTotals.count}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrency(b2csTotals.txval)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrency(b2csTotals.iamt)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrency(b2csTotals.camt)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrency(b2csTotals.samt)}
+                        </td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
               )}
@@ -1125,6 +1259,32 @@ export function AdminGstReturnSection({
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold text-slate-900">
+                    <tr>
+                      <td colSpan={2} className="py-2.5 px-4 whitespace-nowrap">
+                        Total ({gstr1.hsnRows.length} HSN row{gstr1.hsnRows.length === 1 ? '' : 's'})
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {hsnTotals.qty}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-slate-400">—</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(hsnTotals.txval)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(hsnTotals.iamt)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(hsnTotals.camt)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(hsnTotals.samt)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(hsnTotals.val)}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             )}
@@ -1547,6 +1707,28 @@ export function AdminGstReturnSection({
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold text-slate-900">
+                    <tr>
+                      <td colSpan={4} className="py-2.5 px-4 whitespace-nowrap">
+                        Total ({gstr2b.eligiblePurchases.length} bill{gstr2b.eligiblePurchases.length === 1 ? '' : 's'})
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(gstr2bEligibleTotals.taxableValue)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(gstr2bEligibleTotals.igst)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(gstr2bEligibleTotals.cgst)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(gstr2bEligibleTotals.sgst)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(gstr2bEligibleTotals.totalValue)}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             )}
@@ -1599,6 +1781,22 @@ export function AdminGstReturnSection({
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot className="bg-amber-50/70 border-t border-amber-200 font-semibold text-amber-950">
+                    <tr>
+                      <td colSpan={3} className="py-2.5 px-4 whitespace-nowrap">
+                        Total ({gstr2b.missingGstinPurchases.length} bill{gstr2b.missingGstinPurchases.length === 1 ? '' : 's'})
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(gstr2bMissingTotals.taxableValue)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-amber-900 whitespace-nowrap">
+                        {formatCurrency(gstr2bMissingTotals.totalTax)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatCurrency(gstr2bMissingTotals.totalValue)}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </section>

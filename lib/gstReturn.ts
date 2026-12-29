@@ -158,17 +158,29 @@ export function formatQuarterReturnPeriod(
   return `${def.endMonth}${fyStartYear + def.yearOffset}`;
 }
 
+export function normalizeDateToIso(rawDate: string | undefined | null): string {
+  const trimmed = (rawDate || '').trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
+  const dmy = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return trimmed;
+}
+
 /** Checks if an ISO date (YYYY-MM-DD) falls inside the selected Indian FY quarter. */
 export function matchesQuarterPeriod(
   isoDate: string,
   fyStartYear: number,
   quarter: GstQuarterKey
 ): boolean {
-  if (!isoDate || isoDate.length < 7) return false;
+  const normalized = normalizeDateToIso(isoDate);
+  if (!normalized || normalized.length < 7) return false;
   const def = GST_QUARTERS.find((q) => q.value === quarter) ?? GST_QUARTERS[0];
   const targetYear = String(fyStartYear + def.yearOffset);
-  const year = isoDate.slice(0, 4);
-  const month = isoDate.slice(5, 7);
+  const year = normalized.slice(0, 4);
+  const month = normalized.slice(5, 7);
   return year === targetYear && (def.months as readonly string[]).includes(month);
 }
 
@@ -178,11 +190,12 @@ export function matchesReturnPeriod(
   year: string,
   month: string
 ): boolean {
-  if (!isoDate) return false;
+  const normalized = normalizeDateToIso(isoDate);
+  if (!normalized) return false;
   if (month === 'ALL') {
-    return isoDate.startsWith(`${year}-`);
+    return normalized.startsWith(`${year}-`);
   }
-  return isoDate.startsWith(`${year}-${month}-`);
+  return normalized.startsWith(`${year}-${month}-`);
 }
 
 function getWorkHsn(work: string, fallbackHsn: string): { hsn: string; desc: string } {
@@ -806,14 +819,21 @@ export function buildGstr1Summary(
       : {}),
   };
 
+  const rTaxable = roundCurrency(taxableValue);
+  const rIgst = roundCurrency(igst);
+  const rCgst = roundCurrency(cgst);
+  const rSgst = roundCurrency(sgst);
+  const rTotalTax = roundCurrency(rIgst + rCgst + rSgst);
+  const rTotalValue = roundCurrency(totalValue);
+
   return {
     invoiceCount: sortedSales.length,
-    taxableValue: roundCurrency(taxableValue),
-    igst: roundCurrency(igst),
-    cgst: roundCurrency(cgst),
-    sgst: roundCurrency(sgst),
-    totalTax: roundCurrency(igst + cgst + sgst),
-    totalValue: roundCurrency(totalValue),
+    taxableValue: rTaxable,
+    igst: rIgst,
+    cgst: rCgst,
+    sgst: rSgst,
+    totalTax: rTotalTax,
+    totalValue: rTotalValue,
     b2bInvoices,
     b2csGroups,
     hsnRows,
@@ -1232,6 +1252,32 @@ export function exportGstr1ToCsv(
         fmtMoney(inv.totalValue),
       ]);
     }
+    const b2bTotals = gstr1.b2bInvoices.reduce(
+      (acc, inv) => ({
+        tx: acc.tx + (Number(inv.taxableValue) || 0),
+        i: acc.i + (Number(inv.igst) || 0),
+        c: acc.c + (Number(inv.cgst) || 0),
+        s: acc.s + (Number(inv.sgst) || 0),
+        v: acc.v + (Number(inv.totalValue) || 0),
+      }),
+      { tx: 0, i: 0, c: 0, s: 0, v: 0 }
+    );
+    rows.push([
+      'TOTAL',
+      '',
+      `${gstr1.b2bInvoices.length} invoices`,
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      fmtMoney(b2bTotals.tx),
+      fmtMoney(b2bTotals.i),
+      fmtMoney(b2bTotals.c),
+      fmtMoney(b2bTotals.s),
+      fmtMoney(b2bTotals.v),
+    ]);
   }
 
   if (gstr1.b2csGroups.length > 0) {
@@ -1259,6 +1305,26 @@ export function exportGstr1ToCsv(
         fmtMoney(g.samt),
       ]);
     }
+    const b2csTotals = gstr1.b2csGroups.reduce(
+      (acc, g) => ({
+        count: acc.count + g.count,
+        tx: acc.tx + g.txval,
+        i: acc.i + g.iamt,
+        c: acc.c + g.camt,
+        s: acc.s + g.samt,
+      }),
+      { count: 0, tx: 0, i: 0, c: 0, s: 0 }
+    );
+    rows.push([
+      'TOTAL',
+      '',
+      '',
+      b2csTotals.count,
+      fmtMoney(b2csTotals.tx),
+      fmtMoney(b2csTotals.i),
+      fmtMoney(b2csTotals.c),
+      fmtMoney(b2csTotals.s),
+    ]);
   }
 
   rows.push([]);
@@ -1291,6 +1357,30 @@ export function exportGstr1ToCsv(
       fmtMoney(h.val),
     ]);
   }
+  const hsnTotals = gstr1.hsnRows.reduce(
+    (acc, h) => ({
+      qty: acc.qty + h.qty,
+      tx: acc.tx + h.txval,
+      i: acc.i + h.iamt,
+      c: acc.c + h.camt,
+      s: acc.s + h.samt,
+      v: acc.v + h.val,
+    }),
+    { qty: 0, tx: 0, i: 0, c: 0, s: 0, v: 0 }
+  );
+  rows.push([
+    '',
+    'TOTAL',
+    '',
+    '',
+    hsnTotals.qty,
+    '',
+    fmtMoney(hsnTotals.tx),
+    fmtMoney(hsnTotals.i),
+    fmtMoney(hsnTotals.c),
+    fmtMoney(hsnTotals.s),
+    fmtMoney(hsnTotals.v),
+  ]);
 
   rows.push([]);
   rows.push(['TABLE 13 — DOCUMENTS ISSUED DURING THE TAX PERIOD']);
