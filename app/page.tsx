@@ -60,7 +60,11 @@ export default function HomePage() {
       </main>
 
       <footer className="border-t border-slate-200 bg-white">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+        <div
+          className={`mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 ${
+            effectiveTab === 'admin' ? 'w-full' : 'max-w-[1440px]'
+          }`}
+        >
           <span>SES Portal · Rajasthan Branch Billing &amp; GST Invoice Ledger</span>
           <span>Automatic CGST, SGST & IGST calculation with Firestore persistence</span>
         </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownUp,
@@ -13,9 +13,10 @@ import {
   IndianRupee,
   KeyRound,
   Lock,
-  LogOut,
   MapPin,
+  Menu,
   Pencil,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -67,6 +68,11 @@ import {
   type RegistrationStatus,
   roundCurrency,
 } from '@/lib/registrationSchema';
+import {
+  AdminPurchasesSection,
+  type AdminPurchasesSectionHandle,
+} from '@/components/AdminPurchasesSection';
+import { AdminSidebar, type AdminSidebarSection } from '@/components/AdminSidebar';
 import { BillSettlementModal, type SettlementPatch } from '@/components/BillSettlementModal';
 import { RegistrationModal } from '@/components/RegistrationModal';
 import { DeleteConfirmDialog } from '@/components/DeleteConfirmDialog';
@@ -78,7 +84,7 @@ interface AdminDashboardProps {
 }
 
 type SortKey = 'createdAt_desc' | 'invoiceDate_desc' | 'totalValue_desc';
-type AdminSection = 'registrations' | 'branches' | 'users';
+type AdminSection = AdminSidebarSection;
 
 export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const {
@@ -102,8 +108,30 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
 
-  // Admin workspace section
+  // Admin workspace section & collapsible sidebar state
   const [section, setSection] = useState<AdminSection>('registrations');
+  const purchasesRef = useRef<AdminPurchasesSectionHandle | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('ses_admin_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  const handleToggleSidebarCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('ses_admin_sidebar_collapsed', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Ledger state
   const [records, setRecords] = useState<RegistrationRecord[]>([]);
@@ -1238,78 +1266,76 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     );
   }
 
-  return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-slate-500">
-            Administration / Signed in as {adminUsername}
-          </p>
-          <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            Admin Dashboard
-          </h1>
-        </div>
+  const sectionMeta: Record<AdminSection, { breadcrumb: string; title: string }> = {
+    registrations: { breadcrumb: 'Registration Data', title: 'Registration Ledger' },
+    branches: { breadcrumb: 'Branch Codes', title: 'Branch Code Management' },
+    purchases: { breadcrumb: 'Purchases', title: 'Purchase Ledger' },
+    users: { breadcrumb: 'User Management', title: 'User Management' },
+  };
+  const currentMeta = sectionMeta[section];
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Section Switcher */}
-          <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-lg">
+  return (
+    <div className="w-full flex flex-col lg:flex-row min-h-[calc(100vh-4rem)] bg-slate-50">
+      <AdminSidebar
+        activeSection={section}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileSidebarOpen}
+        adminUsername={adminUsername || 'admin'}
+        registrationsCount={records.length}
+        branchesCount={branches.length}
+        usersCount={users.length}
+        onSelectSection={(next) => setSection(next)}
+        onToggleCollapse={handleToggleSidebarCollapse}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        onAddInvoice={onNavigateRegister}
+        onAddPurchase={() => purchasesRef.current?.openAddModal()}
+        onLockDashboard={logoutAdmin}
+      />
+
+      <div className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-6">
+        {/* Contextual Section Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setSection('registrations')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                section === 'registrations'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden mt-1 p-2 text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 shrink-0 cursor-pointer"
             >
-              Registration Data
+              <Menu className="w-5 h-5" />
             </button>
-            <button
-              type="button"
-              onClick={() => setSection('branches')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                section === 'branches'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Building2 className="w-3.5 h-3.5" />
-              Branch Codes
-            </button>
-            <button
-              type="button"
-              onClick={() => setSection('users')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                section === 'users'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              User Management
-            </button>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-500 truncate">
+                Admin Dashboard / {currentMeta.breadcrumb}
+              </p>
+              <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 truncate">
+                {currentMeta.title}
+              </h1>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onNavigateRegister}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <FilePlus2 className="w-3.5 h-3.5" />
-            Add Invoice
-          </button>
-
-          <button
-            type="button"
-            onClick={logoutAdmin}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Lock Dashboard
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {section === 'purchases' ? (
+              <button
+                type="button"
+                onClick={() => purchasesRef.current?.openAddModal()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Purchase
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onNavigateRegister}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FilePlus2 className="w-3.5 h-3.5" />
+                Add Invoice
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
       {section === 'registrations' ? (
         <>
@@ -1948,6 +1974,13 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
             )}
           </section>
         </>
+      ) : section === 'purchases' ? (
+        <AdminPurchasesSection
+          ref={purchasesRef}
+          adminToken={adminToken}
+          adminUsername={adminUsername || 'admin'}
+          onUnauthorized={logoutAdmin}
+        />
       ) : section === 'branches' ? (
         /* Branch Code Management Panel */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -2542,6 +2575,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           </section>
         </div>
       )}
+      </div>
 
       {/* Registration Detail / Edit Modal */}
       {modalState && (

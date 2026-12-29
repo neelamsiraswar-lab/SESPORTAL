@@ -203,6 +203,78 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // Purchase Validation Blueprint
+    // -------------------------------------------------------------------------
+    function isValidPurchase(data) {
+      return data.keys().hasAll([
+        'vendorName',
+        'vendorGstin',
+        'billNo',
+        'purchaseDate',
+        'district',
+        'itemDescription',
+        'taxMode',
+        'gstRate',
+        'taxableValue',
+        'cgst',
+        'sgst',
+        'igst',
+        'totalValue',
+        'paymentStatus',
+        'paidAmount',
+        'remainingAmount',
+        'notes',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'vendorName',
+        'vendorGstin',
+        'billNo',
+        'purchaseDate',
+        'district',
+        'itemDescription',
+        'taxMode',
+        'gstRate',
+        'taxableValue',
+        'cgst',
+        'sgst',
+        'igst',
+        'totalValue',
+        'paymentStatus',
+        'paidAmount',
+        'remainingAmount',
+        'notes',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.vendorName is string && data.vendorName.size() >= 2 && data.vendorName.size() <= 150 &&
+      data.vendorGstin is string && data.vendorGstin.size() <= 15 && data.vendorGstin.matches('^[a-zA-Z0-9]*$') &&
+      data.billNo is string && data.billNo.size() >= 1 && data.billNo.size() <= 64 && data.billNo.matches('^[a-zA-Z0-9\\-/]+$') &&
+      data.purchaseDate is string && data.purchaseDate.size() == 10 && data.purchaseDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      data.district is string && data.district.size() <= 100 && data.district.matches('^[a-zA-Z0-9\\s\\-.,/&()]*$') &&
+      data.itemDescription is string && data.itemDescription.size() >= 2 && data.itemDescription.size() <= 500 &&
+      data.taxMode is string && data.taxMode in ['intra', 'inter', 'manual'] &&
+      (data.gstRate is int || data.gstRate is float) && data.gstRate >= 0 && data.gstRate <= 100 &&
+      isValidMoney(data.taxableValue, 10000000000) &&
+      isValidMoney(data.cgst, 10000000000) &&
+      isValidMoney(data.sgst, 10000000000) &&
+      isValidMoney(data.igst, 10000000000) &&
+      isValidMoney(data.totalValue, 40000000000) &&
+      math.abs(data.totalValue - (data.taxableValue + data.cgst + data.sgst + data.igst)) <= 0.02 &&
+      data.paymentStatus is string && data.paymentStatus in ['pending', 'partial', 'paid'] &&
+      isValidMoney(data.paidAmount, 40000000000) &&
+      isValidMoney(data.remainingAmount, 40000000000) &&
+      math.abs((data.paidAmount + data.remainingAmount) - data.totalValue) <= 0.02 &&
+      data.notes is string && data.notes.size() <= 300 &&
+      data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 64 && data.createdBy.matches('^[a-zA-Z0-9_.\\-]+$') &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
     // Collection: /registrations/{registrationId}
     // -------------------------------------------------------------------------
     match /registrations/{registrationId} {
@@ -340,6 +412,48 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(branchId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /purchases/{purchaseId} (Vendor Purchase Ledger)
+    // -------------------------------------------------------------------------
+    match /purchases/{purchaseId} {
+      allow get: if isValidId(purchaseId);
+
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+
+      allow create: if isValidId(purchaseId) &&
+        isValidPurchase(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(purchaseId) &&
+        isValidPurchase(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'vendorName',
+          'vendorGstin',
+          'billNo',
+          'purchaseDate',
+          'district',
+          'itemDescription',
+          'taxMode',
+          'gstRate',
+          'taxableValue',
+          'cgst',
+          'sgst',
+          'igst',
+          'totalValue',
+          'paymentStatus',
+          'paidAmount',
+          'remainingAmount',
+          'notes',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(purchaseId);
     }
   }
 }
