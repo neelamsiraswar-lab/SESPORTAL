@@ -60,6 +60,8 @@ import { DistrictCombobox } from '@/components/DistrictCombobox';
 import { isValidRajasthanDistrict, RAJASTHAN_DISTRICTS } from '@/lib/rajasthanDistricts';
 import {
   type AppUserProfile,
+  DEFAULT_SALE_RECIPIENT_GSTIN,
+  DEFAULT_SALE_RECIPIENT_NAME,
   exportRegistrationsToCsv,
   FIELD_CONSTRAINTS,
   formatCurrency,
@@ -70,6 +72,7 @@ import {
   type RegistrationStatus,
   roundCurrency,
 } from '@/lib/registrationSchema';
+import { AdminGstReturnSection } from '@/components/AdminGstReturnSection';
 import {
   AdminPurchasesSection,
   type AdminPurchasesSectionHandle,
@@ -158,6 +161,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | RegistrationStatus>('all');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | PaymentStatus>('all');
   const [updatingPaymentId, setUpdatingPaymentId] = useState<string | null>(null);
+  const [bulkFillingRecipient, setBulkFillingRecipient] = useState(false);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('createdAt_desc');
@@ -935,6 +939,8 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           r.branchCode,
           r.branchName,
           r.rbo || '',
+          r.recipientName || '',
+          r.recipientGstin || '',
           r.billNo,
           r.work,
           r.submittedByUsername,
@@ -1093,6 +1099,74 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       }
     } finally {
       setUpdatingPaymentId((curr) => (curr === record.id ? null : curr));
+    }
+  };
+
+  const missingRecipientRecords = useMemo(
+    () =>
+      records.filter((r) => {
+        const name = (r.recipientName || '').trim();
+        const gstin = (r.recipientGstin || '').trim();
+        return !name || name.toUpperCase() === 'RGB BANK' || !gstin;
+      }),
+    [records]
+  );
+
+  const handleFillDefaultRecipient = async () => {
+    if (missingRecipientRecords.length === 0 || bulkFillingRecipient) return;
+    setBulkFillingRecipient(true);
+    setRegImportFeedback(null);
+
+    try {
+      const CHUNK_SIZE = 400;
+      const updatedMap = new Map<
+        string,
+        { recipientName: string; recipientGstin: string }
+      >();
+
+      for (let i = 0; i < missingRecipientRecords.length; i += CHUNK_SIZE) {
+        const slice = missingRecipientRecords.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const r of slice) {
+          const existingName = (r.recipientName || '').trim();
+          const nextName =
+            !existingName || existingName.toUpperCase() === 'RGB BANK'
+              ? DEFAULT_SALE_RECIPIENT_NAME
+              : existingName;
+          const nextGstin =
+            r.recipientGstin?.trim().toUpperCase() ||
+            DEFAULT_SALE_RECIPIENT_GSTIN;
+          batch.update(doc(db, 'registrations', r.id), {
+            recipientName: nextName,
+            recipientGstin: nextGstin,
+            updatedAt: serverTimestamp(),
+          });
+          updatedMap.set(r.id, {
+            recipientName: nextName,
+            recipientGstin: nextGstin,
+          });
+        }
+        await batch.commit();
+      }
+
+      setRecords((prev) =>
+        prev.map((item) => {
+          const patch = updatedMap.get(item.id);
+          return patch ? { ...item, ...patch } : item;
+        })
+      );
+      setRegImportFeedback({
+        type: 'success',
+        message: `Updated ${updatedMap.size} sale invoice${updatedMap.size === 1 ? '' : 's'} with ${DEFAULT_SALE_RECIPIENT_NAME} (${DEFAULT_SALE_RECIPIENT_GSTIN}).`,
+      });
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, 'registrations');
+      } catch (wrapped) {
+        throwAsyncError(wrapped);
+      }
+    } finally {
+      setBulkFillingRecipient(false);
     }
   };
 
@@ -1285,6 +1359,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     branches: { breadcrumb: 'Branch Codes', title: 'Branch Code Management' },
     purchases: { breadcrumb: 'Purchase Invoice', title: 'Purchase Invoice' },
     suppliers: { breadcrumb: 'Suppliers', title: 'Suppliers Directory' },
+    gst_return: { breadcrumb: 'GST Return', title: 'GST Return Filing' },
     users: { breadcrumb: 'User Management', title: 'User Management' },
   };
   const currentMeta = sectionMeta[section];
@@ -1350,7 +1425,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 <Plus className="w-3.5 h-3.5" />
                 Add Supplier
               </button>
-            ) : (
+            ) : section === 'gst_return' ? null : (
               <button
                 type="button"
                 onClick={onNavigateRegister}
@@ -1479,7 +1554,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     setSearch(e.target.value);
                     setRegPage(1);
                   }}
-                  placeholder="Search Bill No., Branch, RBO, Work, Submitter..."
+                  placeholder="Search Bill No., Recipient, GSTIN, Branch, RBO, Work..."
                   className="w-full pl-10 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
@@ -1666,6 +1741,20 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                   Refresh
                 </button>
+                {missingRecipientRecords.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleFillDefaultRecipient()}
+                    disabled={bulkFillingRecipient}
+                    title={`Set empty Recipient Name & GSTIN to ${DEFAULT_SALE_RECIPIENT_NAME} (${DEFAULT_SALE_RECIPIENT_GSTIN})`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-white border border-emerald-200 rounded-lg hover:bg-emerald-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    {bulkFillingRecipient
+                      ? 'Updating...'
+                      : `Set ${DEFAULT_SALE_RECIPIENT_NAME} (${missingRecipientRecords.length})`}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1841,6 +1930,8 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                         <th className="py-3 px-3.5 whitespace-nowrap">Branch Code</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">RBO</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Branch Name</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">Recipient Name</th>
+                        <th className="py-3 px-3.5 whitespace-nowrap">GST No.</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Bill No.</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Invoice Date</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Challan Date</th>
@@ -1879,6 +1970,18 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                             title={r.branchName}
                           >
                             {r.branchName}
+                          </td>
+                          <td
+                            className="py-2.5 px-3.5 max-w-[160px] truncate"
+                            title={r.recipientName || ''}
+                          >
+                            {r.recipientName || '—'}
+                          </td>
+                          <td
+                            className="py-2.5 px-3.5 font-mono whitespace-nowrap"
+                            title={r.recipientGstin || ''}
+                          >
+                            {r.recipientGstin || '—'}
                           </td>
                           <td className="py-2.5 px-3.5 font-mono whitespace-nowrap">
                             {r.billNo}
@@ -2062,6 +2165,11 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           adminUsername={adminUsername || 'admin'}
           onUnauthorized={logoutAdmin}
           onCountChange={setSuppliersCount}
+        />
+      ) : section === 'gst_return' ? (
+        <AdminGstReturnSection
+          adminToken={adminToken}
+          onUnauthorized={logoutAdmin}
         />
       ) : section === 'branches' ? (
         /* Branch Code Management Panel */

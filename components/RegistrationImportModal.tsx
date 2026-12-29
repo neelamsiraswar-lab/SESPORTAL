@@ -226,6 +226,8 @@ export function RegistrationImportModal({
           branchCode: p.branchCode,
           branchName: p.branchName,
           ...(p.rbo ? { rbo: p.rbo } : {}),
+          ...(p.recipientName ? { recipientName: p.recipientName } : {}),
+          ...(p.recipientGstin ? { recipientGstin: p.recipientGstin } : {}),
           billNo: p.billNo,
           invoiceDate: p.invoiceDate,
           challanDate: p.challanDate,

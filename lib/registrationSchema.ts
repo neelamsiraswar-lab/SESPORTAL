@@ -110,6 +110,13 @@ export const FIELD_CONSTRAINTS = {
     maxLength: 100,
     pattern: /^[a-zA-Z0-9\s\-.,/&()]*$/,
   },
+  recipientName: {
+    maxLength: 150,
+  },
+  recipientGstin: {
+    maxLength: 15,
+    pattern: /^[a-zA-Z0-9]*$/,
+  },
   billNo: {
     minLength: 1,
     maxLength: 64,
@@ -127,6 +134,9 @@ export const FIELD_CONSTRAINTS = {
   maxTotal: 40000000000,
 } as const;
 
+export const DEFAULT_SALE_RECIPIENT_NAME = 'RAJASTHAN GRAMIN BANK';
+export const DEFAULT_SALE_RECIPIENT_GSTIN = '08AAMAR4795G1ZV';
+
 export const GST_RATE_PRESETS = [0, 5, 12, 18, 28] as const;
 
 export const WORK_OPTIONS = ['ALARM', 'CCTV', 'FIRE EXIT', 'OTHER'] as const;
@@ -137,6 +147,8 @@ export interface RegistrationFormState {
   branchCode: string;
   branchName: string;
   rbo: string;
+  recipientName: string;
+  recipientGstin: string;
   billNo: string;
   invoiceDate: string;
   challanDate: string;
@@ -156,6 +168,8 @@ export interface RegistrationRecord {
   branchCode: string;
   branchName: string;
   rbo?: string;
+  recipientName?: string;
+  recipientGstin?: string;
   billNo: string;
   invoiceDate: string;
   challanDate: string;
@@ -302,6 +316,18 @@ export function validateRegistrationForm(state: RegistrationFormState): Validati
     errors.rbo = 'Use only letters, numbers, spaces, and basic punctuation (- . , / & ( )).';
   }
 
+  const recipientName = state.recipientName.trim();
+  if (recipientName.length > FIELD_CONSTRAINTS.recipientName.maxLength) {
+    errors.recipientName = `Recipient name must be at most ${FIELD_CONSTRAINTS.recipientName.maxLength} characters.`;
+  }
+
+  const recipientGstin = state.recipientGstin.trim().toUpperCase();
+  if (recipientGstin.length > FIELD_CONSTRAINTS.recipientGstin.maxLength) {
+    errors.recipientGstin = `GST number must be at most ${FIELD_CONSTRAINTS.recipientGstin.maxLength} characters.`;
+  } else if (recipientGstin && !FIELD_CONSTRAINTS.recipientGstin.pattern.test(recipientGstin)) {
+    errors.recipientGstin = 'GST number may contain only letters and numbers.';
+  }
+
   const billNo = state.billNo.trim();
   if (!billNo) {
     errors.billNo = 'Bill number is required.';
@@ -398,6 +424,8 @@ export function exportRegistrationsToCsv(records: RegistrationRecord[], filename
     'BRANCH CODE',
     'RBO',
     'BRANCH NAME',
+    'RECIPIENT NAME',
+    'GST NUMBER',
     'BILL NO.',
     'INVOICE DATE',
     'CHALLAN DATE',
@@ -425,6 +453,8 @@ export function exportRegistrationsToCsv(records: RegistrationRecord[], filename
       r.branchCode,
       r.rbo || '',
       r.branchName,
+      r.recipientName || '',
+      r.recipientGstin || '',
       r.billNo,
       r.invoiceDate,
       r.challanDate,
@@ -472,6 +502,8 @@ export function createInitialFormState(defaults?: {
     branchCode: defaults?.branchCode ?? '',
     branchName: '',
     rbo: '',
+    recipientName: DEFAULT_SALE_RECIPIENT_NAME,
+    recipientGstin: DEFAULT_SALE_RECIPIENT_GSTIN,
     billNo: '',
     invoiceDate: today,
     challanDate: today,

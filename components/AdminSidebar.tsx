@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  ReceiptText,
   ShoppingBag,
   Store,
   Users,
@@ -21,6 +22,7 @@ export type AdminSidebarSection =
   | 'branches'
   | 'purchases'
   | 'suppliers'
+  | 'gst_return'
   | 'users';
 
 interface NavEntry {
@@ -97,6 +99,11 @@ export function AdminSidebar({
       label: 'Suppliers',
       icon: Store,
       count: suppliersCount > 0 ? suppliersCount : undefined,
+    },
+    {
+      id: 'gst_return',
+      label: 'GST Return',
+      icon: ReceiptText,
     },
     {
       id: 'users',

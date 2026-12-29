@@ -3,6 +3,8 @@ import { type BranchRecord, normalizeBranchCode } from '@/lib/branchDirectory';
 import { RAJASTHAN_DISTRICTS } from '@/lib/rajasthanDistricts';
 import {
   calculateTaxBreakdown,
+  DEFAULT_SALE_RECIPIENT_GSTIN,
+  DEFAULT_SALE_RECIPIENT_NAME,
   FIELD_CONSTRAINTS,
   type PaymentStatus,
   type RegistrationFormState,
@@ -19,6 +21,8 @@ export interface ParsedRegistrationPayload {
   branchCode: string;
   branchName: string;
   rbo: string;
+  recipientName: string;
+  recipientGstin: string;
   billNo: string;
   invoiceDate: string;
   challanDate: string;
@@ -67,6 +71,8 @@ const HEADER_ALIASES: Record<ImportColumnKey, string[]> = {
   branchCode: ['branchcode', 'brcode', 'bcode', 'code', 'sol', 'solid'],
   branchName: ['branchname', 'brname', 'branch', 'officename', 'site'],
   rbo: ['rbo', 'region', 'regionaloffice', 'regionalbusinessoffice'],
+  recipientName: ['recipientname', 'recipient', 'partyname', 'customername', 'buyername', 'billedto', 'clientname'],
+  recipientGstin: ['recipientgstin', 'gstno', 'gstnumber', 'gstin', 'buyergstin', 'customergstin', 'partygstin'],
   billNo: ['billno', 'invoiceno', 'billnumber', 'invoicenumber', 'invno', 'bill'],
   invoiceDate: ['invoicedate', 'billdate', 'invdate', 'date'],
   challanDate: ['challandate', 'chdate', 'deliverydate', 'dcdate'],
@@ -257,6 +263,13 @@ export function parseRegistrationCsv(
       0,
       FIELD_CONSTRAINTS.rbo.maxLength
     );
+    const recipientName = (
+      stripFormulaPrefix(get('recipientName')) || DEFAULT_SALE_RECIPIENT_NAME
+    ).slice(0, FIELD_CONSTRAINTS.recipientName.maxLength);
+    const recipientGstin = (
+      stripFormulaPrefix(get('recipientGstin')).toUpperCase().replace(/\s+/g, '') ||
+      DEFAULT_SALE_RECIPIENT_GSTIN
+    ).slice(0, FIELD_CONSTRAINTS.recipientGstin.maxLength);
 
     const rawBillNo = sanitizeCodeOrBillNo(get('billNo')).slice(
       0,
@@ -292,6 +305,8 @@ export function parseRegistrationCsv(
       branchCode: rawBranchCode,
       branchName,
       rbo,
+      recipientName,
+      recipientGstin,
       billNo: rawBillNo,
       invoiceDate,
       challanDate,
@@ -399,6 +414,8 @@ export function parseRegistrationCsv(
         branchCode: formState.branchCode.trim().toUpperCase(),
         branchName: formState.branchName.trim(),
         rbo: formState.rbo.trim(),
+        recipientName: formState.recipientName.trim(),
+        recipientGstin: formState.recipientGstin.trim().toUpperCase(),
         billNo: formState.billNo.trim().toUpperCase(),
         invoiceDate: formState.invoiceDate.trim(),
         challanDate: formState.challanDate.trim(),
@@ -441,6 +458,8 @@ export function downloadRegistrationImportTemplate(): void {
     'BRANCH CODE',
     'RBO',
     'BRANCH NAME',
+    'RECIPIENT NAME',
+    'GST NUMBER',
     'BILL NO.',
     'INVOICE DATE',
     'CHALLAN DATE',
@@ -463,6 +482,8 @@ export function downloadRegistrationImportTemplate(): void {
       '00656',
       'Jaipur',
       'Sanganeri Gate Jaipur',
+      'RAJASTHAN GRAMIN BANK',
+      '08AAMAR4795G1ZV',
       'SES/2026-27/101',
       '29/12/2026',
       '29/12/2026',
@@ -483,6 +504,8 @@ export function downloadRegistrationImportTemplate(): void {
       '01234',
       'Jodhpur',
       'Paota Circle Jodhpur',
+      'RAJASTHAN GRAMIN BANK',
+      '08AAMAR4795G1ZV',
       'SES/2026-27/102',
       '28/12/2026',
       '28/12/2026',
@@ -503,6 +526,8 @@ export function downloadRegistrationImportTemplate(): void {
       '04567',
       'Udaipur',
       'Fatehpura Branch Udaipur',
+      'RAJASTHAN GRAMIN BANK',
+      '08AAMAR4795G1ZV',
       'SES/2026-27/103',
       '27/12/2026',
       '27/12/2026',

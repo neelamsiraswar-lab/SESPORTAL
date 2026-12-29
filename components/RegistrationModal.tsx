@@ -16,6 +16,8 @@ import {
 } from '@/lib/branchDirectory';
 import {
   calculateTaxBreakdown,
+  DEFAULT_SALE_RECIPIENT_GSTIN,
+  DEFAULT_SALE_RECIPIENT_NAME,
   FIELD_CONSTRAINTS,
   formatCurrency,
   getBillSettlement,
@@ -56,6 +58,8 @@ export function RegistrationModal({
     branchCode: record.branchCode,
     branchName: record.branchName,
     rbo: record.rbo || '',
+    recipientName: record.recipientName || '',
+    recipientGstin: record.recipientGstin || '',
     billNo: record.billNo,
     invoiceDate: record.invoiceDate,
     challanDate: record.challanDate,
@@ -148,6 +152,13 @@ export function RegistrationModal({
       };
 
       if (canChangeStatus) {
+        updates.recipientName = form.recipientName
+          .trim()
+          .slice(0, FIELD_CONSTRAINTS.recipientName.maxLength);
+        updates.recipientGstin = form.recipientGstin
+          .trim()
+          .toUpperCase()
+          .slice(0, FIELD_CONSTRAINTS.recipientGstin.maxLength);
         updates.status = status;
         const currentSummary = getBillSettlement(record);
         const nextTotal = calculation.totalValue;
@@ -274,6 +285,22 @@ export function RegistrationModal({
                 <p className="text-xs text-slate-500">Bill No.</p>
                 <p className="mt-0.5 font-mono font-medium text-slate-900">{record.billNo}</p>
               </div>
+              {(canChangeStatus || record.recipientName || record.recipientGstin) && (
+                <>
+                  <div className="sm:col-span-2">
+                    <p className="text-xs text-slate-500">Recipient Name</p>
+                    <p className="mt-0.5 font-medium text-slate-900">
+                      {record.recipientName || '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">GST Number</p>
+                    <p className="mt-0.5 font-mono font-medium text-slate-900">
+                      {record.recipientGstin || '—'}
+                    </p>
+                  </div>
+                </>
+              )}
               <div>
                 <p className="text-xs text-slate-500">Invoice Date</p>
                 <p className="mt-0.5 font-mono tabular-nums text-slate-900">{record.invoiceDate}</p>
@@ -455,6 +482,67 @@ export function RegistrationModal({
                   <p className="mt-1 text-xs text-red-700">{errors.billNo}</p>
                 )}
               </div>
+              {canChangeStatus && (
+                <>
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-medium text-slate-700">
+                        Recipient Name
+                      </label>
+                      {(!form.recipientName.trim() || !form.recipientGstin.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm((p) => ({
+                              ...p,
+                              recipientName: p.recipientName.trim() || DEFAULT_SALE_RECIPIENT_NAME,
+                              recipientGstin:
+                                p.recipientGstin.trim().toUpperCase() || DEFAULT_SALE_RECIPIENT_GSTIN,
+                            }))
+                          }
+                          className="text-[11px] font-medium text-blue-700 hover:underline cursor-pointer"
+                        >
+                          Fill {DEFAULT_SALE_RECIPIENT_NAME} ({DEFAULT_SALE_RECIPIENT_GSTIN})
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={form.recipientName}
+                      maxLength={FIELD_CONSTRAINTS.recipientName.maxLength}
+                      placeholder={DEFAULT_SALE_RECIPIENT_NAME}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, recipientName: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                    {submitAttempted && errors.recipientName && (
+                      <p className="mt-1 text-xs text-red-700">{errors.recipientName}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      GST Number (GSTIN)
+                    </label>
+                    <input
+                      type="text"
+                      value={form.recipientGstin}
+                      maxLength={FIELD_CONSTRAINTS.recipientGstin.maxLength}
+                      placeholder={DEFAULT_SALE_RECIPIENT_GSTIN}
+                      onChange={(e) =>
+                        setForm((p) => ({
+                          ...p,
+                          recipientGstin: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono uppercase border border-slate-300 rounded-lg"
+                    />
+                    {submitAttempted && errors.recipientGstin && (
+                      <p className="mt-1 text-xs text-red-700">{errors.recipientGstin}</p>
+                    )}
+                  </div>
+                </>
+              )}
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Invoice Date</label>
                 <DateInput

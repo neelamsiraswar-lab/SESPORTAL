@@ -31,6 +31,17 @@
           "pattern": "^[a-zA-Z0-9\\s\\-.,/&()]*$",
           "description": "Regional Business Office (RBO) assigned to the branch/invoice."
         },
+        "recipientName": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Optional recipient or billed-to party name on the sale invoice."
+        },
+        "recipientGstin": {
+          "type": "string",
+          "maxLength": 15,
+          "pattern": "^[a-zA-Z0-9]*$",
+          "description": "Optional 15-character GSTIN of the recipient."
+        },
         "billNo": {
           "type": "string",
           "minLength": 1,

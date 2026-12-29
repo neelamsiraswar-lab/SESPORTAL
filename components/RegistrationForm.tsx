@@ -30,6 +30,8 @@ import { WorkCombobox } from '@/components/WorkCombobox';
 import {
   calculateTaxBreakdown,
   createInitialFormState,
+  DEFAULT_SALE_RECIPIENT_GSTIN,
+  DEFAULT_SALE_RECIPIENT_NAME,
   FIELD_CONSTRAINTS,
   formatCurrency,
   GST_RATE_PRESETS,
@@ -286,6 +288,13 @@ export function RegistrationForm({
       branchCode: form.branchCode.trim().slice(0, FIELD_CONSTRAINTS.branchCode.maxLength),
       branchName: form.branchName.trim().slice(0, FIELD_CONSTRAINTS.branchName.maxLength),
       rbo: form.rbo.trim().slice(0, FIELD_CONSTRAINTS.rbo.maxLength),
+      recipientName: (form.recipientName.trim() || DEFAULT_SALE_RECIPIENT_NAME).slice(
+        0,
+        FIELD_CONSTRAINTS.recipientName.maxLength
+      ),
+      recipientGstin: (
+        form.recipientGstin.trim().toUpperCase() || DEFAULT_SALE_RECIPIENT_GSTIN
+      ).slice(0, FIELD_CONSTRAINTS.recipientGstin.maxLength),
       billNo: cleanBillNo,
       invoiceDate: form.invoiceDate.trim(),
       challanDate: form.challanDate.trim(),

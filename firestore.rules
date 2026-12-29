@@ -62,6 +62,8 @@ service cloud.firestore {
         'branchCode',
         'branchName',
         'rbo',
+        'recipientName',
+        'recipientGstin',
         'billNo',
         'invoiceDate',
         'challanDate',
@@ -88,6 +90,8 @@ service cloud.firestore {
       data.branchCode is string && data.branchCode.size() >= 1 && data.branchCode.size() <= 32 && data.branchCode.matches('^[a-zA-Z0-9\\-/]+$') &&
       data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 150 &&
       (!('rbo' in data) || (data.rbo is string && data.rbo.size() <= 100 && data.rbo.matches('^[a-zA-Z0-9\\s\\-.,/&()]*$'))) &&
+      (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 150)) &&
+      (!('recipientGstin' in data) || (data.recipientGstin is string && data.recipientGstin.size() <= 15 && data.recipientGstin.matches('^[a-zA-Z0-9]*$'))) &&
       data.billNo is string && data.billNo.size() >= 1 && data.billNo.size() <= 64 && data.billNo.matches('^[a-zA-Z0-9\\-/]+$') &&
       data.invoiceDate is string && data.invoiceDate.size() == 10 && data.invoiceDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
       data.challanDate is string && data.challanDate.size() == 10 && data.challanDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
@@ -344,6 +348,8 @@ service cloud.firestore {
           'branchCode',
           'branchName',
           'rbo',
+          'recipientName',
+          'recipientGstin',
           'billNo',
           'invoiceDate',
           'challanDate',
