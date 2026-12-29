@@ -37,6 +37,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
+import { DateInput } from '@/components/DateInput';
 import { DistrictCombobox } from '@/components/DistrictCombobox';
 import { DeleteConfirmDialog } from '@/components/DeleteConfirmDialog';
 import { PurchaseImportModal } from '@/components/PurchaseImportModal';
@@ -630,23 +631,21 @@ export const AdminPurchasesSection = forwardRef<
           </div>
 
           <div className="md:col-span-4 flex items-center gap-2">
-            <input
-              type="date"
-              aria-label="Purchase date from"
+            <DateInput
+              ariaLabel="Purchase date from"
               value={dateFrom}
-              onChange={(e) => {
-                setDateFrom(e.target.value);
+              onChange={(iso) => {
+                setDateFrom(iso);
                 setPage(1);
               }}
               className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
             />
             <span className="text-xs text-slate-400 shrink-0">to</span>
-            <input
-              type="date"
-              aria-label="Purchase date to"
+            <DateInput
+              ariaLabel="Purchase date to"
               value={dateTo}
-              onChange={(e) => {
-                setDateTo(e.target.value);
+              onChange={(iso) => {
+                setDateTo(iso);
                 setPage(1);
               }}
               className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
@@ -1084,11 +1083,10 @@ export const AdminPurchasesSection = forwardRef<
                     >
                       Purchase Date <span className="text-red-600">*</span>
                     </label>
-                    <input
+                    <DateInput
                       id="pur-date"
-                      type="date"
                       value={form.purchaseDate}
-                      onChange={(e) => updateField('purchaseDate', e.target.value)}
+                      onChange={(iso) => updateField('purchaseDate', iso)}
                       className="w-full px-3.5 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
                     />
                     {errors.purchaseDate && (

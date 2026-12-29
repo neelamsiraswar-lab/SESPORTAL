@@ -22,6 +22,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
+import { DateInput } from '@/components/DateInput';
 import {
   type BillSettlementRecord,
   formatCurrency,
@@ -603,13 +604,12 @@ export function BillSettlementModal({
                         >
                           Payment Date <span className="text-red-600">*</span>
                         </label>
-                        <input
+                        <DateInput
                           id="stl-date"
-                          type="date"
                           value={paidDate}
-                          onChange={(e) => {
+                          onChange={(iso) => {
                             setFormError(null);
-                            setPaidDate(e.target.value);
+                            setPaidDate(iso);
                           }}
                           className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100"
                         />

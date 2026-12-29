@@ -24,6 +24,7 @@ import {
 } from '@/lib/branchDirectory';
 import { useAdminAuth } from '@/components/AdminAuthProvider';
 import { BranchCodeCombobox } from '@/components/BranchCodeCombobox';
+import { DateInput } from '@/components/DateInput';
 import { DistrictCombobox } from '@/components/DistrictCombobox';
 import { WorkCombobox } from '@/components/WorkCombobox';
 import {
@@ -659,13 +660,12 @@ export function RegistrationForm({
                 >
                   Invoice Date <span className="text-red-600">*</span>
                 </label>
-                <input
+                <DateInput
                   id="reg-invoiceDate"
-                  type="date"
                   value={form.invoiceDate}
-                  onChange={(e) => handleFieldChange('invoiceDate', e.target.value)}
+                  onChange={(iso) => handleFieldChange('invoiceDate', iso)}
                   onBlur={() => handleBlur('invoiceDate')}
-                  aria-invalid={Boolean(showError('invoiceDate'))}
+                  ariaInvalid={Boolean(showError('invoiceDate'))}
                   className={`w-full px-3.5 py-2.5 text-sm font-mono tabular-nums bg-white border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
                     showError('invoiceDate')
                       ? 'border-red-500 focus:ring-red-200'
@@ -688,13 +688,12 @@ export function RegistrationForm({
                 >
                   Challan Date <span className="text-red-600">*</span>
                 </label>
-                <input
+                <DateInput
                   id="reg-challanDate"
-                  type="date"
                   value={form.challanDate}
-                  onChange={(e) => handleFieldChange('challanDate', e.target.value)}
+                  onChange={(iso) => handleFieldChange('challanDate', iso)}
                   onBlur={() => handleBlur('challanDate')}
-                  aria-invalid={Boolean(showError('challanDate'))}
+                  ariaInvalid={Boolean(showError('challanDate'))}
                   className={`w-full px-3.5 py-2.5 text-sm font-mono tabular-nums bg-white border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
                     showError('challanDate')
                       ? 'border-red-500 focus:ring-red-200'

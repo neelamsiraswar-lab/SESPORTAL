@@ -46,6 +46,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
+import { DateInput } from '@/components/DateInput';
 import { billLockDocId } from '@/lib/billUniqueness';
 import {
   branchDocId,
@@ -1450,23 +1451,21 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
               </div>
 
               <div className="md:col-span-4 flex items-center gap-2">
-                <input
-                  type="date"
-                  aria-label="Invoice date from"
+                <DateInput
+                  ariaLabel="Invoice date from"
                   value={dateFrom}
-                  onChange={(e) => {
-                    setDateFrom(e.target.value);
+                  onChange={(iso) => {
+                    setDateFrom(iso);
                     setRegPage(1);
                   }}
                   className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
                 />
                 <span className="text-xs text-slate-400 shrink-0">to</span>
-                <input
-                  type="date"
-                  aria-label="Invoice date to"
+                <DateInput
+                  ariaLabel="Invoice date to"
                   value={dateTo}
-                  onChange={(e) => {
-                    setDateTo(e.target.value);
+                  onChange={(iso) => {
+                    setDateTo(iso);
                     setRegPage(1);
                   }}
                   className="w-full px-2.5 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"

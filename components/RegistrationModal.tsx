@@ -30,6 +30,7 @@ import {
   validateRegistrationForm,
 } from '@/lib/registrationSchema';
 import { BranchCodeCombobox } from '@/components/BranchCodeCombobox';
+import { DateInput } from '@/components/DateInput';
 import { DistrictCombobox } from '@/components/DistrictCombobox';
 import { WorkCombobox } from '@/components/WorkCombobox';
 import { useAsyncError } from '@/hooks/use-async-error';
@@ -456,10 +457,10 @@ export function RegistrationModal({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Invoice Date</label>
-                <input
-                  type="date"
+                <DateInput
                   value={form.invoiceDate}
-                  onChange={(e) => setForm((p) => ({ ...p, invoiceDate: e.target.value }))}
+                  onChange={(iso) => setForm((p) => ({ ...p, invoiceDate: iso }))}
+                  ariaLabel="Invoice Date"
                   className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
                 />
                 {submitAttempted && errors.invoiceDate && (
@@ -468,10 +469,10 @@ export function RegistrationModal({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Challan Date</label>
-                <input
-                  type="date"
+                <DateInput
                   value={form.challanDate}
-                  onChange={(e) => setForm((p) => ({ ...p, challanDate: e.target.value }))}
+                  onChange={(iso) => setForm((p) => ({ ...p, challanDate: iso }))}
+                  ariaLabel="Challan Date"
                   className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
                 />
                 {submitAttempted && errors.challanDate && (
