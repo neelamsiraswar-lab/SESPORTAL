@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ses-portal-v1';
+const CACHE_NAME = 'ses-portal-v2';
 const OFFLINE_URL = '/offline.html';
 const PRECACHE_URLS = [
   OFFLINE_URL,
@@ -42,7 +42,7 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return;
   if (url.pathname.startsWith('/_next/webpack-hmr')) return;
 
-  // Navigation requests: network-first, fall back to cached page or offline.html
+  // Navigation requests: always network-first to prevent stale HTML/JS hydration mismatches
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -62,15 +62,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static Next.js build assets & public icons: stale-while-revalidate
-  const isStaticAsset =
-    url.pathname.startsWith('/_next/static/') ||
+  // Next.js scripts/styles: network-first so updated bundles always match SSR HTML
+  if (url.pathname.startsWith('/_next/static/')) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(async () => (await caches.match(request)) || Response.error())
+    );
+    return;
+  }
+
+  // Immutable public icons & web fonts: stale-while-revalidate
+  const isMediaAsset =
     url.pathname.endsWith('.png') ||
     url.pathname.endsWith('.svg') ||
     url.pathname.endsWith('.ico') ||
     url.pathname.endsWith('.woff2');
 
-  if (isStaticAsset) {
+  if (isMediaAsset) {
     event.respondWith(
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)

@@ -1,6 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   AlertCircle,
   Check,
@@ -61,11 +68,9 @@ type ReturnTab = 'gstr1' | 'gstr3b' | 'gstr2b';
 
 const PROFILE_STORAGE_KEY = 'ses_gst_profile_v1';
 
-function loadStoredProfile(): GstBusinessProfile {
-  if (typeof window === 'undefined') return DEFAULT_GST_PROFILE;
+function parseStoredProfile(raw: string | null): GstBusinessProfile {
+  if (!raw) return DEFAULT_GST_PROFILE;
   try {
-    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
-    if (!raw) return DEFAULT_GST_PROFILE;
     const parsed = JSON.parse(raw) as Partial<GstBusinessProfile>;
     return {
       gstin: typeof parsed.gstin === 'string' ? parsed.gstin.toUpperCase() : '',
@@ -122,7 +127,28 @@ export function AdminGstReturnSection({
   const [selectedQuarter, setSelectedQuarter] = useState<GstQuarterKey>(defaultQuarter);
   const [activeTab, setActiveTab] = useState<ReturnTab>('gstr1');
   const [showProfileSettings, setShowProfileSettings] = useState(false);
-  const [profile, setProfile] = useState<GstBusinessProfile>(() => loadStoredProfile());
+  const profileListenersRef = useRef(new Set<() => void>());
+  const subscribeProfile = useCallback((listener: () => void) => {
+    const listeners = profileListenersRef.current;
+    listeners.add(listener);
+    window.addEventListener('storage', listener);
+    return () => {
+      listeners.delete(listener);
+      window.removeEventListener('storage', listener);
+    };
+  }, []);
+  const rawStoredProfile = useSyncExternalStore(
+    subscribeProfile,
+    () => {
+      try {
+        return window.localStorage.getItem(PROFILE_STORAGE_KEY);
+      } catch {
+        return null;
+      }
+    },
+    () => null
+  );
+  const profile = useMemo(() => parseStoredProfile(rawStoredProfile), [rawStoredProfile]);
 
   // JSON Preview Modal
   const [previewState, setPreviewState] = useState<{
@@ -138,15 +164,13 @@ export function AdminGstReturnSection({
     key: K,
     value: GstBusinessProfile[K]
   ) => {
-    setProfile((prev) => {
-      const next = { ...prev, [key]: value };
-      try {
-        window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
+    const next = { ...profile, [key]: value };
+    try {
+      window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+    profileListenersRef.current.forEach((l) => l());
   };
 
   const verifyAdminSession = useCallback(async (): Promise<boolean> => {

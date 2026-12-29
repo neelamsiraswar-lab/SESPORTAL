@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { LogIn, LogOut, ShieldCheck, UserCheck } from 'lucide-react';
+import { LogIn, LogOut } from 'lucide-react';
 import { useAdminAuth } from '@/components/AdminAuthProvider';
 import { PWAInstallButton } from '@/components/PWAInstallButton';
 
@@ -40,24 +40,12 @@ export function TopBar({ activeTab, onTabChange }: TopBarProps) {
           SES Portal
         </button>
 
-        {/* Zone 2: Clean single-line navigation links */}
-        <nav
-          aria-label="Primary navigation"
-          className="flex items-center gap-6 overflow-x-auto no-scrollbar"
-        >
-          <button
-            type="button"
-            onClick={() => onTabChange('login')}
-            className={`py-5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-              activeTab === 'login'
-                ? 'border-blue-700 text-slate-900'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
+        {/* Zone 2: Minimal signed-in action only (no login/admin/user menus) */}
+        {isSignedIn && (
+          <nav
+            aria-label="Primary navigation"
+            className="flex items-center gap-6 overflow-x-auto no-scrollbar"
           >
-            Login
-          </button>
-
-          {isSignedIn && (
             <button
               type="button"
               onClick={() => onTabChange('register')}
@@ -69,38 +57,8 @@ export function TopBar({ activeTab, onTabChange }: TopBarProps) {
             >
               Add Invoice
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => onTabChange('user')}
-            className={`inline-flex items-center gap-1.5 py-5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-              activeTab === 'user'
-                ? 'border-blue-700 text-slate-900'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {isUserAuthenticated && (
-              <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-            )}
-            User Dashboard
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onTabChange('admin')}
-            className={`inline-flex items-center gap-1.5 py-5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-              activeTab === 'admin'
-                ? 'border-blue-700 text-slate-900'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {isAuthenticated && (
-              <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
-            )}
-            Admin Dashboard
-          </button>
-        </nav>
+          </nav>
+        )}
 
         {/* Zone 3: Install prompt + contextual action */}
         <div className="flex items-center gap-2.5 shrink-0">

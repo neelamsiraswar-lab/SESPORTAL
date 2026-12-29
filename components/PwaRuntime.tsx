@@ -11,9 +11,12 @@ export function PwaRuntime() {
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
     const register = () => {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
-        // Ignore registration errors in restricted preview frames
-      });
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {
+          // Ignore registration errors in restricted preview frames
+        });
     };
     if (document.readyState === 'complete') {
       register();

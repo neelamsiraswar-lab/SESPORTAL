@@ -1,6 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   AlertCircle,
   ArrowDownUp,
@@ -120,26 +127,37 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const purchasesRef = useRef<AdminPurchasesSectionHandle | null>(null);
   const suppliersRef = useRef<AdminSuppliersSectionHandle | null>(null);
   const [suppliersCount, setSuppliersCount] = useState(0);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return window.localStorage.getItem('ses_admin_sidebar_collapsed') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const sidebarListenersRef = useRef(new Set<() => void>());
+  const subscribeSidebar = useCallback((listener: () => void) => {
+    const listeners = sidebarListenersRef.current;
+    listeners.add(listener);
+    window.addEventListener('storage', listener);
+    return () => {
+      listeners.delete(listener);
+      window.removeEventListener('storage', listener);
+    };
+  }, []);
+  const sidebarCollapsed = useSyncExternalStore(
+    subscribeSidebar,
+    () => {
+      try {
+        return window.localStorage.getItem('ses_admin_sidebar_collapsed') === 'true';
+      } catch {
+        return false;
+      }
+    },
+    () => false
+  );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const handleToggleSidebarCollapse = () => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('ses_admin_sidebar_collapsed', String(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
+    const next = !sidebarCollapsed;
+    try {
+      window.localStorage.setItem('ses_admin_sidebar_collapsed', String(next));
+    } catch {
+      // Ignore storage errors
+    }
+    sidebarListenersRef.current.forEach((l) => l());
   };
 
   // Ledger state
