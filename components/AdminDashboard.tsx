@@ -21,6 +21,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
   Users,
@@ -75,6 +76,7 @@ import {
 } from '@/components/AdminPurchasesSection';
 import { AdminSidebar, type AdminSidebarSection } from '@/components/AdminSidebar';
 import { BillSettlementModal, type SettlementPatch } from '@/components/BillSettlementModal';
+import { RegistrationImportModal } from '@/components/RegistrationImportModal';
 import { RegistrationModal } from '@/components/RegistrationModal';
 import { DeleteConfirmDialog } from '@/components/DeleteConfirmDialog';
 import { TablePagination } from '@/components/TablePagination';
@@ -162,6 +164,11 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [settlementTarget, setSettlementTarget] = useState<RegistrationRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RegistrationRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [regImportFeedback, setRegImportFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // User Management State
   const [users, setUsers] = useState<AppUserProfile[]>([]);
@@ -1340,6 +1347,34 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
 
       {section === 'registrations' ? (
         <>
+          {regImportFeedback && (
+            <div
+              role="status"
+              className={`px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-xs ${
+                regImportFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {regImportFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{regImportFeedback.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRegImportFeedback(null)}
+                aria-label="Dismiss notification"
+                className="p-1 rounded hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* 4-Column KPI Strip + Payment Status Breakdown */}
           <section
             aria-label="Summary metrics"
@@ -1615,6 +1650,17 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    if (!branchesLoaded) void fetchBranches();
+                    setImportModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-white border border-blue-200 rounded-lg hover:bg-blue-50 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import CSV
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     exportRegistrationsToCsv(filteredRecords, 'admin-ses-portal-ledger')
                   }
@@ -1743,7 +1789,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     : 'Clear or adjust your filters to inspect other registration entries.'}
                 </p>
                 {records.length === 0 && (
-                  <div className="pt-2">
+                  <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       type="button"
                       onClick={onNavigateRegister}
@@ -1751,6 +1797,17 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                     >
                       <FilePlus2 className="w-4 h-4" />
                       Add First Invoice
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!branchesLoaded) void fetchBranches();
+                        setImportModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-blue-700 bg-white border border-blue-200 rounded-lg hover:bg-blue-50 transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4" />
+                      Import CSV
                     </button>
                   </div>
                 )}
@@ -2747,6 +2804,28 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         loading={deletingBranch}
         onCancel={() => setDeleteBranchTarget(null)}
         onConfirm={() => void handleConfirmDeleteBranch()}
+      />
+
+      {/* Bulk Registration Bill CSV Import */}
+      <RegistrationImportModal
+        open={importModalOpen}
+        adminToken={adminToken}
+        adminUsername={adminUsername || 'admin'}
+        existingBillNos={records.map((r) => r.billNo)}
+        branches={branches}
+        onClose={() => setImportModalOpen(false)}
+        onUnauthorized={logoutAdmin}
+        onImported={(importedCount, skippedCount) => {
+          setRegImportFeedback({
+            type: 'success',
+            message:
+              skippedCount > 0
+                ? `Imported ${importedCount} registration bill${importedCount === 1 ? '' : 's'} (${skippedCount} skipped as duplicate or invalid).`
+                : `Imported ${importedCount} registration bill${importedCount === 1 ? '' : 's'} successfully.`,
+          });
+          setRegPage(1);
+          void fetchRegistrations();
+        }}
       />
     </div>
   );
