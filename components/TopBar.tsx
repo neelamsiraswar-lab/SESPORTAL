@@ -3,6 +3,7 @@
 import React from 'react';
 import { LogIn, LogOut, ShieldCheck, UserCheck } from 'lucide-react';
 import { useAdminAuth } from '@/components/AdminAuthProvider';
+import { PWAInstallButton } from '@/components/PWAInstallButton';
 
 export type ActiveTab = 'login' | 'register' | 'user' | 'admin';
 
@@ -101,8 +102,9 @@ export function TopBar({ activeTab, onTabChange }: TopBarProps) {
           </button>
         </nav>
 
-        {/* Zone 3: Single contextual action */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Install prompt + contextual action */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <PWAInstallButton />
           {activeTab === 'admin' && isAuthenticated ? (
             <>
               <span className="hidden md:inline text-xs font-medium text-slate-600 whitespace-nowrap">

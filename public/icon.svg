@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e3a8a" />
+      <stop offset="100%" stop-color="#1d4ed8" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="136" y="96" width="240" height="320" rx="28" fill="#ffffff" />
+  <rect x="176" y="148" width="104" height="22" rx="11" fill="#1d4ed8" />
+  <rect x="176" y="196" width="160" height="16" rx="8" fill="#cbd5e1" />
+  <rect x="176" y="232" width="160" height="16" rx="8" fill="#cbd5e1" />
+  <rect x="176" y="268" width="120" height="16" rx="8" fill="#cbd5e1" />
+  <rect x="176" y="320" width="160" height="52" rx="14" fill="#eff6ff" />
+  <text x="256" y="357" font-family="sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="#1e3a8a" letter-spacing="2">SES</text>
+</svg>
