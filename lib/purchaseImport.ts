@@ -3,6 +3,7 @@ import {
   calculatePurchaseTotals,
   PURCHASE_CONSTRAINTS,
   type PurchaseFormState,
+  type RoundOffMode,
   validatePurchaseForm,
 } from '@/lib/purchaseSchema';
 
@@ -21,6 +22,8 @@ export interface ParsedPurchasePayload {
   cgst: number;
   sgst: number;
   igst: number;
+  roundOff: number;
+  roundOffMode: RoundOffMode;
   totalValue: number;
   paymentStatus: PaymentStatus;
   paidAmount: number;
@@ -122,6 +125,8 @@ const HEADER_ALIASES: Record<keyof PurchaseFormState | 'ignore', string[]> = {
   cgst: ['cgst', 'cgstamount'],
   sgst: ['sgst', 'sgstamount'],
   igst: ['igst', 'igstamount'],
+  roundOffMode: ['roundoffmode', 'roundingmode', 'roundmode'],
+  roundOff: ['roundoff', 'rounding', 'roundoffamount', 'ro'],
   paymentStatus: ['paymentstatus', 'status', 'paystatus'],
   paidAmount: ['paidamount', 'paid', 'amountpaid'],
   notes: ['notes', 'note', 'remarks', 'remark'],
@@ -272,6 +277,8 @@ export function parsePurchaseCsv(
     const rawCgst = cleanNumberString(get('cgst'));
     const rawSgst = cleanNumberString(get('sgst'));
     const rawIgst = cleanNumberString(get('igst'));
+    const rawRoundOff = cleanNumberString(get('roundOff'));
+    const rawRoundOffMode = get('roundOffMode').trim().toLowerCase();
     const rawPaid = cleanNumberString(get('paidAmount'));
 
     const hasExplicitTaxAmounts =
@@ -281,6 +288,17 @@ export function parsePurchaseCsv(
 
     const taxMode = parseTaxMode(get('taxMode'), hasExplicitTaxAmounts && rawGstRate === '');
     const paymentStatus = parsePaymentStatus(get('paymentStatus'));
+
+    let roundOffMode: RoundOffMode = 'none';
+    if (rawRoundOffMode === 'auto' || rawRoundOffMode === 'nearest') {
+      roundOffMode = 'auto';
+    } else if (rawRoundOffMode === 'up' || rawRoundOffMode === 'round+' || rawRoundOffMode === 'roundplus' || rawRoundOffMode === 'ceil') {
+      roundOffMode = 'up';
+    } else if (rawRoundOffMode === 'manual') {
+      roundOffMode = 'manual';
+    } else if (rawRoundOff !== '' && Number.isFinite(Number(rawRoundOff)) && Math.abs(Number(rawRoundOff)) >= 0.005) {
+      roundOffMode = 'manual';
+    }
 
     const formState: PurchaseFormState = {
       vendorName: rawVendor.slice(0, PURCHASE_CONSTRAINTS.vendorName.maxLength),
@@ -295,6 +313,8 @@ export function parsePurchaseCsv(
       cgst: rawCgst !== '' ? rawCgst : '0',
       sgst: rawSgst !== '' ? rawSgst : '0',
       igst: rawIgst !== '' ? rawIgst : '0',
+      roundOffMode,
+      roundOff: rawRoundOff !== '' ? rawRoundOff : '0',
       paymentStatus,
       paidAmount:
         paymentStatus === 'paid'
@@ -357,6 +377,8 @@ export function parsePurchaseCsv(
         cgst: calc.cgst,
         sgst: calc.sgst,
         igst: calc.igst,
+        roundOff: calc.roundOff,
+        roundOffMode: calc.roundOffMode,
         totalValue: calc.totalValue,
         paymentStatus: calc.paymentStatus,
         paidAmount: calc.paidAmount,

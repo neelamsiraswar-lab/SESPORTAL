@@ -11,6 +11,7 @@ import React, {
 import {
   AlertCircle,
   ArrowDownUp,
+  Calculator,
   CheckCircle2,
   Download,
   Pencil,
@@ -30,6 +31,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { fetchAllCollectionDocs } from '@/lib/firestoreFetch';
@@ -56,6 +58,7 @@ import {
   type PurchaseFormState,
   type PurchaseRecord,
   type PurchaseValidationErrors,
+  type RoundOffMode,
   validatePurchaseForm,
 } from '@/lib/purchaseSchema';
 import {
@@ -126,6 +129,7 @@ export const AdminPurchasesSection = forwardRef<
   const [importOpen, setImportOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [bulkRounding, setBulkRounding] = useState<'auto' | 'up' | null>(null);
 
   const loading = refreshing || !hasLoaded;
 
@@ -254,6 +258,9 @@ export const AdminPurchasesSection = forwardRef<
       cgst: String(record.cgst),
       sgst: String(record.sgst),
       igst: String(record.igst),
+      roundOffMode:
+        record.roundOffMode ?? (record.roundOff && Math.abs(record.roundOff) >= 0.005 ? 'manual' : 'none'),
+      roundOff: (record.roundOff ?? 0).toFixed(2),
       paymentStatus: record.paymentStatus,
       paidAmount: String(record.paidAmount),
       notes: record.notes || '',
@@ -318,6 +325,8 @@ export const AdminPurchasesSection = forwardRef<
       cgst: calc.cgst,
       sgst: calc.sgst,
       igst: calc.igst,
+      roundOff: calc.roundOff,
+      roundOffMode: calc.roundOffMode,
       totalValue: calc.totalValue,
       paymentStatus: calc.paymentStatus,
       paidAmount: calc.paidAmount,
@@ -554,6 +563,7 @@ export const AdminPurchasesSection = forwardRef<
   const kpis = useMemo(() => {
     let taxable = 0;
     let totalGst = 0;
+    let totalRoundOff = 0;
     let total = 0;
     let paidAmount = 0;
     let remainingAmount = 0;
@@ -564,6 +574,7 @@ export const AdminPurchasesSection = forwardRef<
     for (const p of filteredPurchases) {
       taxable += Number(p.taxableValue) || 0;
       totalGst += (Number(p.cgst) || 0) + (Number(p.sgst) || 0) + (Number(p.igst) || 0);
+      totalRoundOff += Number(p.roundOff) || 0;
       total += Number(p.totalValue) || 0;
       paidAmount += Number(p.paidAmount) || 0;
       remainingAmount += Number(p.remainingAmount) || 0;
@@ -576,6 +587,7 @@ export const AdminPurchasesSection = forwardRef<
       count: filteredPurchases.length,
       taxable: roundCurrency(taxable),
       totalGst: roundCurrency(totalGst),
+      totalRoundOff: roundCurrency(totalRoundOff),
       total: roundCurrency(total),
       paidAmount: roundCurrency(paidAmount),
       remainingAmount: roundCurrency(remainingAmount),
@@ -584,6 +596,131 @@ export const AdminPurchasesSection = forwardRef<
       pendingCount,
     };
   }, [filteredPurchases]);
+
+  const unroundedPurchases = useMemo(() => {
+    return filteredPurchases.filter((p) => {
+      const subTotal = roundCurrency(
+        (Number(p.taxableValue) || 0) +
+          (Number(p.cgst) || 0) +
+          (Number(p.sgst) || 0) +
+          (Number(p.igst) || 0)
+      );
+      const frac = Math.abs(subTotal - Math.round(subTotal));
+      return frac >= 0.005 || Math.abs((Number(p.totalValue) || 0) - Math.round(Number(p.totalValue) || 0)) >= 0.005;
+    });
+  }, [filteredPurchases]);
+
+  const handleBulkRoundOff = async (mode: 'auto' | 'up') => {
+    if (unroundedPurchases.length === 0 || bulkRounding) return;
+    setBulkRounding(mode);
+    setFeedback(null);
+
+    try {
+      const ok = await verifyAdminSession();
+      if (!ok) return;
+
+      const MAX_OPS = 400;
+      let batch = writeBatch(db);
+      let opCount = 0;
+      let updatedCount = 0;
+
+      for (const p of unroundedPurchases) {
+        const subTotal = roundCurrency(
+          (Number(p.taxableValue) || 0) +
+            (Number(p.cgst) || 0) +
+            (Number(p.sgst) || 0) +
+            (Number(p.igst) || 0)
+        );
+        const targetTotal =
+          mode === 'auto'
+            ? Math.round(subTotal)
+            : Math.ceil(subTotal - 1e-9);
+        const nextRoundOff = roundCurrency(targetTotal - subTotal);
+        if (Math.abs(nextRoundOff) > 10) continue;
+
+        const nextTotal = roundCurrency(Math.max(0, subTotal + nextRoundOff));
+        let nextPaid = Number(p.paidAmount) || 0;
+        let nextRemaining = roundCurrency(Math.max(0, nextTotal - nextPaid));
+        let nextStatus: PaymentStatus = p.paymentStatus;
+
+        if (p.paymentStatus === 'paid') {
+          nextPaid = nextTotal;
+          nextRemaining = 0;
+          nextStatus = 'paid';
+        } else if (p.paymentStatus === 'pending') {
+          nextPaid = 0;
+          nextRemaining = nextTotal;
+          nextStatus = 'pending';
+        } else {
+          nextPaid = roundCurrency(Math.min(nextTotal, Math.max(0, nextPaid)));
+          nextRemaining = roundCurrency(Math.max(0, nextTotal - nextPaid));
+          nextStatus =
+            nextRemaining <= 0.01 ? 'paid' : nextPaid > 0.01 ? 'partial' : 'pending';
+          if (nextStatus === 'paid') {
+            nextPaid = nextTotal;
+            nextRemaining = 0;
+          }
+        }
+
+        if (
+          Math.abs(nextTotal - (Number(p.totalValue) || 0)) < 0.005 &&
+          Math.abs(nextRoundOff - (Number(p.roundOff) || 0)) < 0.005 &&
+          p.roundOffMode === mode
+        ) {
+          continue;
+        }
+
+        if (opCount >= MAX_OPS) {
+          await batch.commit();
+          batch = writeBatch(db);
+          opCount = 0;
+        }
+
+        batch.update(doc(db, 'purchases', p.id), {
+          roundOff: nextRoundOff,
+          roundOffMode: mode,
+          totalValue: nextTotal,
+          paidAmount: nextPaid,
+          remainingAmount: nextRemaining,
+          paymentStatus: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+        opCount += 1;
+        updatedCount += 1;
+      }
+
+      if (opCount > 0) {
+        await batch.commit();
+      }
+
+      if (updatedCount > 0) {
+        setFeedback({
+          type: 'success',
+          message: `Applied ${mode === 'auto' ? 'Auto Round Off' : 'Round + (Up)'} to ${updatedCount} purchase invoice${updatedCount === 1 ? '' : 's'}.`,
+        });
+        await fetchPurchases();
+      } else {
+        setFeedback({
+          type: 'success',
+          message: 'All filtered purchase invoices are already rounded.',
+        });
+      }
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, 'purchases');
+      } catch (wrapped) {
+        setFeedback({
+          type: 'error',
+          message:
+            wrapped instanceof Error
+              ? wrapped.message
+              : 'Unable to apply bulk round-off.',
+        });
+      }
+    } finally {
+      setBulkRounding(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -817,6 +954,32 @@ export const AdminPurchasesSection = forwardRef<
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
+              onClick={() => void handleBulkRoundOff('auto')}
+              disabled={bulkRounding !== null || unroundedPurchases.length === 0 || loading}
+              title="Round all unrounded purchase invoices to nearest ₹1"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-45 cursor-pointer"
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              {bulkRounding === 'auto'
+                ? 'Rounding...'
+                : `Auto Round${unroundedPurchases.length > 0 ? ` (${unroundedPurchases.length})` : ''}`}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleBulkRoundOff('up')}
+              disabled={bulkRounding !== null || unroundedPurchases.length === 0 || loading}
+              title="Round up all unrounded purchase invoices to next ₹1"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-45 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {bulkRounding === 'up'
+                ? 'Rounding...'
+                : `Round +${unroundedPurchases.length > 0 ? ` (${unroundedPurchases.length})` : ''}`}
+            </button>
+
+            <button
+              type="button"
               onClick={() => void fetchPurchases()}
               disabled={loading}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -905,6 +1068,7 @@ export const AdminPurchasesSection = forwardRef<
                     <th className="py-3 px-4 whitespace-nowrap">Description</th>
                     <th className="py-3 px-4 text-right whitespace-nowrap">Taxable</th>
                     <th className="py-3 px-4 text-right whitespace-nowrap">GST</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Round Off</th>
                     <th className="py-3 px-4 text-right whitespace-nowrap">Total</th>
                     <th className="py-3 px-4 text-right whitespace-nowrap">Paid</th>
                     <th className="py-3 px-4 text-right whitespace-nowrap">Remaining</th>
@@ -958,6 +1122,24 @@ export const AdminPurchasesSection = forwardRef<
                           title={`CGST: ${formatCurrency(p.cgst)} · SGST: ${formatCurrency(p.sgst)} · IGST: ${formatCurrency(p.igst)} (${p.gstRate}%)`}
                         >
                           {formatCurrency(gstTotal)}
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap ${
+                            typeof p.roundOff === 'number' && p.roundOff > 0.004
+                              ? 'text-emerald-700'
+                              : typeof p.roundOff === 'number' && p.roundOff < -0.004
+                              ? 'text-amber-700'
+                              : 'text-slate-400'
+                          }`}
+                          title={
+                            p.roundOffMode
+                              ? `Mode: ${p.roundOffMode === 'up' ? 'Round +' : p.roundOffMode.toUpperCase()}`
+                              : 'No round off'
+                          }
+                        >
+                          {typeof p.roundOff === 'number' && Math.abs(p.roundOff) >= 0.005
+                            ? `${p.roundOff > 0 ? '+' : ''}${p.roundOff.toFixed(2)}`
+                            : '—'}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                           {formatCurrency(p.totalValue)}
@@ -1028,6 +1210,19 @@ export const AdminPurchasesSection = forwardRef<
                     </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
                       {formatCurrency(kpis.totalGst)}
+                    </td>
+                    <td
+                      className={`py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap ${
+                        kpis.totalRoundOff > 0.004
+                          ? 'text-emerald-700'
+                          : kpis.totalRoundOff < -0.004
+                          ? 'text-amber-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {Math.abs(kpis.totalRoundOff) >= 0.005
+                        ? `${kpis.totalRoundOff > 0 ? '+' : ''}${kpis.totalRoundOff.toFixed(2)}`
+                        : '—'}
                     </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap text-blue-700">
                       {formatCurrency(kpis.total)}
@@ -1414,7 +1609,74 @@ export const AdminPurchasesSection = forwardRef<
                     </div>
                   )}
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-200 text-xs">
+                  {/* Round Off Controls */}
+                  <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-semibold text-slate-800">
+                          Round Off Option
+                        </span>
+                        <p className="text-[11px] text-slate-500">
+                          Auto rounds to nearest ₹1; Round + always rounds up to next ₹1.
+                        </p>
+                      </div>
+                      <div className="inline-flex flex-wrap items-center p-1 bg-slate-100 rounded-lg gap-0.5">
+                        {(
+                          [
+                            { id: 'auto', label: 'Auto Round Off' },
+                            { id: 'up', label: 'Round + (Up)' },
+                            { id: 'manual', label: 'Manual' },
+                            { id: 'none', label: 'None' },
+                          ] as { id: RoundOffMode; label: string }[]
+                        ).map((mode) => (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() => {
+                              updateField('roundOffMode', mode.id);
+                              if (mode.id === 'manual' && form.roundOffMode !== 'manual') {
+                                updateField('roundOff', totalsPreview.roundOff.toFixed(2));
+                              }
+                            }}
+                            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                              form.roundOffMode === mode.id
+                                ? 'bg-blue-700 text-white shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+                            }`}
+                          >
+                            {mode.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {form.roundOffMode === 'manual' && (
+                      <div className="max-w-[200px]">
+                        <label
+                          htmlFor="pur-roundoff"
+                          className="block text-[11px] font-medium text-slate-600 mb-1"
+                        >
+                          Manual Round Off (INR)
+                        </label>
+                        <input
+                          id="pur-roundoff"
+                          type="number"
+                          step="0.01"
+                          min={PURCHASE_CONSTRAINTS.minRoundOff}
+                          max={PURCHASE_CONSTRAINTS.maxRoundOff}
+                          value={form.roundOff}
+                          onChange={(e) => updateField('roundOff', e.target.value)}
+                          placeholder="e.g. -0.42 or 0.58"
+                          className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700"
+                        />
+                        {errors.roundOff && (
+                          <p className="mt-1 text-xs text-red-700">{errors.roundOff}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-2 border-t border-slate-200 text-xs">
                     <div>
                       <p className="text-slate-500">CGST</p>
                       <p className="font-mono font-medium tabular-nums text-slate-900">
@@ -1431,6 +1693,34 @@ export const AdminPurchasesSection = forwardRef<
                       <p className="text-slate-500">IGST</p>
                       <p className="font-mono font-medium tabular-nums text-slate-900">
                         {formatCurrency(totalsPreview.igst)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">Sub Total</p>
+                      <p className="font-mono font-medium tabular-nums text-slate-900">
+                        {formatCurrency(totalsPreview.subTotal)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">
+                        Round Off
+                        {form.roundOffMode === 'up'
+                          ? ' (+)'
+                          : form.roundOffMode === 'auto'
+                          ? ' (Auto)'
+                          : ''}
+                      </p>
+                      <p
+                        className={`font-mono font-medium tabular-nums ${
+                          totalsPreview.roundOff > 0
+                            ? 'text-emerald-700'
+                            : totalsPreview.roundOff < 0
+                            ? 'text-amber-700'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {totalsPreview.roundOff > 0 ? '+' : ''}
+                        {totalsPreview.roundOff.toFixed(2)}
                       </p>
                     </div>
                     <div>

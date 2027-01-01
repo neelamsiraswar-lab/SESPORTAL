@@ -15,7 +15,11 @@ export const PURCHASE_CONSTRAINTS = {
   notes: { maxLength: 300 },
   maxAmount: 10000000000,
   maxTotal: 40000000000,
+  minRoundOff: -10,
+  maxRoundOff: 10,
 } as const;
+
+export type RoundOffMode = 'auto' | 'up' | 'manual' | 'none';
 
 export interface PurchaseFormState {
   vendorName: string;
@@ -30,6 +34,8 @@ export interface PurchaseFormState {
   cgst: string;
   sgst: string;
   igst: string;
+  roundOffMode: RoundOffMode;
+  roundOff: string;
   paymentStatus: PaymentStatus;
   paidAmount: string;
   notes: string;
@@ -49,6 +55,8 @@ export interface PurchaseRecord {
   cgst: number;
   sgst: number;
   igst: number;
+  roundOff?: number;
+  roundOffMode?: RoundOffMode;
   totalValue: number;
   paymentStatus: PaymentStatus;
   paidAmount: number;
@@ -77,6 +85,8 @@ export function createInitialPurchaseForm(): PurchaseFormState {
     cgst: '0.00',
     sgst: '0.00',
     igst: '0.00',
+    roundOffMode: 'auto',
+    roundOff: '0.00',
     paymentStatus: 'pending',
     paidAmount: '0',
     notes: '',
@@ -89,6 +99,9 @@ export function calculatePurchaseTotals(state: PurchaseFormState): {
   cgst: number;
   sgst: number;
   igst: number;
+  subTotal: number;
+  roundOff: number;
+  roundOffMode: RoundOffMode;
   totalValue: number;
   paidAmount: number;
   remainingAmount: number;
@@ -123,7 +136,24 @@ export function calculatePurchaseTotals(state: PurchaseFormState): {
     igst = Number.isFinite(rawI) && rawI >= 0 ? roundCurrency(rawI) : 0;
   }
 
-  const totalValue = roundCurrency(taxableValue + cgst + sgst + igst);
+  const subTotal = roundCurrency(taxableValue + cgst + sgst + igst);
+  const roundOffMode: RoundOffMode = state.roundOffMode || 'none';
+
+  let roundOff = 0;
+  if (subTotal > 0 || roundOffMode === 'manual') {
+    if (roundOffMode === 'auto') {
+      roundOff = roundCurrency(Math.round(subTotal) - subTotal);
+    } else if (roundOffMode === 'up') {
+      roundOff = roundCurrency(Math.ceil(subTotal - 1e-9) - subTotal);
+    } else if (roundOffMode === 'manual') {
+      const rawRound = state.roundOff.trim() === '' ? NaN : Number(state.roundOff);
+      roundOff = Number.isFinite(rawRound) ? roundCurrency(rawRound) : 0;
+    } else {
+      roundOff = 0;
+    }
+  }
+
+  const totalValue = roundCurrency(Math.max(0, subTotal + roundOff));
 
   let paidAmount = 0;
   if (state.paymentStatus === 'paid') {
@@ -154,6 +184,9 @@ export function calculatePurchaseTotals(state: PurchaseFormState): {
     cgst,
     sgst,
     igst,
+    subTotal,
+    roundOff,
+    roundOffMode,
     totalValue,
     paidAmount: derivedStatus === 'paid' ? totalValue : paidAmount,
     remainingAmount: derivedStatus === 'paid' ? 0 : remainingAmount,
@@ -247,8 +280,22 @@ export function validatePurchaseForm(state: PurchaseFormState): PurchaseValidati
     }
   }
 
+  if (state.roundOffMode === 'manual') {
+    const rawRound = state.roundOff.trim() === '' ? NaN : Number(state.roundOff);
+    if (!Number.isFinite(rawRound)) {
+      errors.roundOff = 'Enter a valid round-off amount (e.g. -0.45 or 0.55).';
+    } else if (
+      rawRound < PURCHASE_CONSTRAINTS.minRoundOff ||
+      rawRound > PURCHASE_CONSTRAINTS.maxRoundOff
+    ) {
+      errors.roundOff = `Round-off must be between ${PURCHASE_CONSTRAINTS.minRoundOff.toFixed(2)} and +${PURCHASE_CONSTRAINTS.maxRoundOff.toFixed(2)}.`;
+    }
+  }
+
   const totals = calculatePurchaseTotals(state);
-  if (totals.totalValue > PURCHASE_CONSTRAINTS.maxTotal) {
+  if (totals.subTotal + totals.roundOff < -0.001) {
+    errors.totalValue = 'Total value cannot be negative after round-off.';
+  } else if (totals.totalValue > PURCHASE_CONSTRAINTS.maxTotal) {
     errors.totalValue = 'Total value exceeds maximum limit.';
   }
 
@@ -295,6 +342,7 @@ export function exportPurchasesToCsv(
     'CGST',
     'SGST',
     'IGST',
+    'ROUND OFF',
     'TOTAL VALUE',
     'PAYMENT STATUS',
     'PAID AMOUNT',
@@ -317,6 +365,7 @@ export function exportPurchasesToCsv(
     p.cgst.toFixed(2),
     p.sgst.toFixed(2),
     p.igst.toFixed(2),
+    (p.roundOff ?? 0).toFixed(2),
     p.totalValue.toFixed(2),
     p.paymentStatus.toUpperCase(),
     p.paidAmount.toFixed(2),

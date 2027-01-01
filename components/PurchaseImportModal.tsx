@@ -179,6 +179,8 @@ export function PurchaseImportModal({
           cgst: p.cgst,
           sgst: p.sgst,
           igst: p.igst,
+          roundOff: p.roundOff,
+          roundOffMode: p.roundOffMode,
           totalValue: p.totalValue,
           paymentStatus: p.paymentStatus,
           paidAmount: p.paidAmount,

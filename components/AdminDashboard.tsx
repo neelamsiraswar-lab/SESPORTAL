@@ -39,6 +39,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  type DocumentReference,
   getDoc,
   getDocs,
   limit,
@@ -193,6 +194,10 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [settlementTarget, setSettlementTarget] = useState<RegistrationRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RegistrationRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [selectedRegIds, setSelectedRegIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [regImportFeedback, setRegImportFeedback] = useState<{
     type: 'success' | 'error';
@@ -993,6 +998,85 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     return filteredRecords.slice(start, start + regPageSize);
   }, [filteredRecords, safeRegPage, regPageSize]);
 
+  const selectedRecords = useMemo(
+    () => records.filter((r) => selectedRegIds.has(r.id)),
+    [records, selectedRegIds]
+  );
+
+  const selectedSummary = useMemo(() => {
+    let total = 0;
+    let paid = 0;
+    let remaining = 0;
+    for (const r of selectedRecords) {
+      const stl = getBillSettlement(r);
+      total += r.totalValue || 0;
+      paid += stl.paidAmount;
+      remaining += stl.remainingAmount;
+    }
+    const previewBills = selectedRecords
+      .slice(0, 5)
+      .map((r) => r.billNo || '—')
+      .join(', ');
+    const billPreview =
+      selectedRecords.length > 5
+        ? `${previewBills} +${selectedRecords.length - 5} more`
+        : previewBills;
+    return {
+      count: selectedRecords.length,
+      total: roundCurrency(total),
+      paid: roundCurrency(paid),
+      remaining: roundCurrency(remaining),
+      billPreview,
+    };
+  }, [selectedRecords]);
+
+  const pageSelectedCount = useMemo(
+    () => paginatedRecords.filter((r) => selectedRegIds.has(r.id)).length,
+    [paginatedRecords, selectedRegIds]
+  );
+  const allPageSelected =
+    paginatedRecords.length > 0 && pageSelectedCount === paginatedRecords.length;
+  const somePageSelected = pageSelectedCount > 0 && !allPageSelected;
+  const allFilteredSelected =
+    filteredRecords.length > 0 &&
+    filteredRecords.every((r) => selectedRegIds.has(r.id));
+
+  const toggleSelectRecord = (id: string) => {
+    setSelectedRegIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectPage = () => {
+    setSelectedRegIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const r of paginatedRecords) {
+          next.delete(r.id);
+        }
+      } else {
+        for (const r of paginatedRecords) {
+          next.add(r.id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const selectAllFiltered = () => {
+    setSelectedRegIds(new Set(filteredRecords.map((r) => r.id)));
+  };
+
+  const clearSelection = () => {
+    setSelectedRegIds(new Set());
+  };
+
   const kpis = useMemo(() => {
     let taxable = 0;
     let cgst = 0;
@@ -1212,6 +1296,12 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       }
       await batch.commit();
       setRecords((prev) => prev.filter((r) => r.id !== deleteTarget.id));
+      setSelectedRegIds((prev) => {
+        if (!prev.has(deleteTarget.id)) return prev;
+        const next = new Set(prev);
+        next.delete(deleteTarget.id);
+        return next;
+      });
       setDeleteTarget(null);
     } catch (err) {
       try {
@@ -1221,6 +1311,120 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
       }
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (selectedRecords.length === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    setBulkDeleteError(null);
+    setRegImportFeedback(null);
+
+    const targets = [...selectedRecords];
+    const deletedIds = new Set<string>();
+
+    try {
+      if (!adminToken) {
+        logoutAdmin();
+        return;
+      }
+      const verifyRes = await fetch('/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+      });
+      if (!verifyRes.ok) {
+        logoutAdmin();
+        return;
+      }
+
+      const MAX_OPS_PER_BATCH = 400;
+      let batch = writeBatch(db);
+      let opCount = 0;
+      let pendingIds: string[] = [];
+      let pendingBillKeys = new Set<string>();
+
+      const flushBatch = async () => {
+        if (opCount === 0) return;
+        await batch.commit();
+        for (const id of pendingIds) {
+          deletedIds.add(id);
+        }
+        batch = writeBatch(db);
+        opCount = 0;
+        pendingIds = [];
+        pendingBillKeys = new Set<string>();
+      };
+
+      for (const rec of targets) {
+        let settlementRefs: DocumentReference[] = [];
+        try {
+          const settlementsSnap = await getDocs(
+            query(collection(db, `registrations/${rec.id}/settlements`), limit(50))
+          );
+          settlementRefs = settlementsSnap.docs.map((sDoc) => sDoc.ref);
+        } catch {
+          // Proceed deleting the registration even if settlements cannot be read or none exist
+        }
+
+        const billKey = rec.billNo?.trim() ? billLockDocId(rec.billNo) : null;
+        const needBillLock = billKey !== null && !pendingBillKeys.has(billKey);
+        const neededOps = settlementRefs.length + 1 + (needBillLock ? 1 : 0);
+
+        if (opCount > 0 && opCount + neededOps > MAX_OPS_PER_BATCH) {
+          await flushBatch();
+        }
+
+        for (const sRef of settlementRefs) {
+          batch.delete(sRef);
+          opCount += 1;
+        }
+        batch.delete(doc(db, 'registrations', rec.id));
+        opCount += 1;
+
+        if (billKey && !pendingBillKeys.has(billKey)) {
+          batch.delete(doc(db, 'billNumbers', billKey));
+          pendingBillKeys.add(billKey);
+          opCount += 1;
+        }
+
+        pendingIds.push(rec.id);
+      }
+
+      await flushBatch();
+
+      setRecords((prev) => prev.filter((r) => !deletedIds.has(r.id)));
+      setSelectedRegIds(new Set());
+      setBulkDeleteOpen(false);
+      setRegImportFeedback({
+        type: 'success',
+        message: `Deleted ${deletedIds.size} sale invoice${deletedIds.size === 1 ? '' : 's'} and released their Bill No. locks.`,
+      });
+    } catch (err) {
+      if (deletedIds.size > 0) {
+        setRecords((prev) => prev.filter((r) => !deletedIds.has(r.id)));
+        setSelectedRegIds((prev) => {
+          const next = new Set(prev);
+          for (const id of deletedIds) {
+            next.delete(id);
+          }
+          return next;
+        });
+      }
+      let message = 'Unable to delete the selected sale invoices. Please try again.';
+      try {
+        handleFirestoreError(err, OperationType.DELETE, 'registrations');
+      } catch (wrapped) {
+        if (wrapped instanceof Error && wrapped.message) {
+          message =
+            deletedIds.size > 0
+              ? `Deleted ${deletedIds.size} of ${targets.length} invoices before an error occurred: ${wrapped.message}`
+              : wrapped.message;
+        }
+      }
+      setBulkDeleteError(message);
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -1944,10 +2148,72 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
               </div>
             ) : (
               <>
+                {selectedSummary.count > 0 && (
+                  <div
+                    role="region"
+                    aria-label="Bulk selection actions"
+                    className="px-4 py-3 bg-blue-50/80 border-b border-blue-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-blue-950">
+                      <span className="font-semibold">
+                        {selectedSummary.count} invoice{selectedSummary.count === 1 ? '' : 's'} selected
+                      </span>
+                      <span className="text-blue-700 font-mono tabular-nums">
+                        Total: {formatCurrency(selectedSummary.total)}
+                      </span>
+                      {!allFilteredSelected && filteredRecords.length > paginatedRecords.length && (
+                        <button
+                          type="button"
+                          onClick={selectAllFiltered}
+                          className="font-semibold text-blue-700 hover:text-blue-900 underline cursor-pointer"
+                        >
+                          Select all {filteredRecords.length} matching invoices
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={clearSelection}
+                        className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkDeleteError(null);
+                          setBulkDeleteOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-white bg-red-700 rounded-lg hover:bg-red-800 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Selected ({selectedSummary.count})
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                        <th className="py-3 pl-3.5 pr-1.5 w-9 whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            checked={allPageSelected}
+                            ref={(el) => {
+                              if (el) el.indeterminate = somePageSelected;
+                            }}
+                            onChange={toggleSelectPage}
+                            aria-label={
+                              allPageSelected
+                                ? 'Deselect all invoices on this page'
+                                : 'Select all invoices on this page'
+                            }
+                            className="w-4 h-4 rounded border-slate-300 text-blue-700 accent-blue-700 cursor-pointer align-middle"
+                          />
+                        </th>
                         <th className="py-3 px-3.5 whitespace-nowrap">#</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">District</th>
                         <th className="py-3 px-3.5 whitespace-nowrap">Branch Code</th>
@@ -1973,8 +2239,24 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-                      {paginatedRecords.map((r, index) => (
-                        <tr key={r.id} className="hover:bg-slate-50/90 transition-colors">
+                      {paginatedRecords.map((r, index) => {
+                        const isSelected = selectedRegIds.has(r.id);
+                        return (
+                        <tr
+                          key={r.id}
+                          className={`transition-colors ${
+                            isSelected ? 'bg-blue-50/50 hover:bg-blue-50/70' : 'hover:bg-slate-50/90'
+                          }`}
+                        >
+                          <td className="py-2.5 pl-3.5 pr-1.5 w-9 whitespace-nowrap">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectRecord(r.id)}
+                              aria-label={`Select bill ${r.billNo || index + 1}`}
+                              className="w-4 h-4 rounded border-slate-300 text-blue-700 accent-blue-700 cursor-pointer align-middle"
+                            />
+                          </td>
                           <td className="py-2.5 px-3.5 font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                             {(safeRegPage - 1) * regPageSize + index + 1}
                           </td>
@@ -2153,11 +2435,12 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                     <tfoot className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
                       <tr>
-                        <td colSpan={11} className="py-3 px-3.5 whitespace-nowrap">
+                        <td colSpan={12} className="py-3 px-3.5 whitespace-nowrap">
                           Total ({kpis.count} invoice{kpis.count === 1 ? '' : 's'})
                         </td>
                         <td className="py-3 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
@@ -2895,6 +3178,33 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleConfirmDelete()}
+      />
+
+      {/* Bulk Registration Delete Confirmation */}
+      <DeleteConfirmDialog
+        open={bulkDeleteOpen}
+        title={`Delete ${selectedSummary.count} sale invoice${selectedSummary.count === 1 ? '' : 's'}?`}
+        description={`Are you sure you want to permanently remove ${selectedSummary.count} selected bill${selectedSummary.count === 1 ? '' : 's'} from the ledger?`}
+        details={[
+          { label: 'Selected Invoices', value: String(selectedSummary.count), mono: true },
+          ...(selectedSummary.billPreview
+            ? [{ label: 'Bill Nos.', value: selectedSummary.billPreview, mono: true }]
+            : []),
+          { label: 'Total Value', value: formatCurrency(selectedSummary.total), mono: true },
+          { label: 'Total Paid', value: formatCurrency(selectedSummary.paid), mono: true },
+          { label: 'Total Remaining', value: formatCurrency(selectedSummary.remaining), mono: true },
+        ]}
+        warningNote="This permanently deletes all selected invoices, their settlement histories, and releases their Bill No. locks. This action cannot be undone."
+        confirmLabel={`Delete ${selectedSummary.count} Bill${selectedSummary.count === 1 ? '' : 's'}`}
+        loading={bulkDeleting}
+        errorMessage={bulkDeleteError}
+        onCancel={() => {
+          if (!bulkDeleting) {
+            setBulkDeleteOpen(false);
+            setBulkDeleteError(null);
+          }
+        }}
+        onConfirm={() => void handleConfirmBulkDelete()}
       />
 
       {/* Reset User Password Modal */}

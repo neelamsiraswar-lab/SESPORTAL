@@ -424,9 +424,18 @@
           "type": "number",
           "description": "Integrated GST input tax amount."
         },
+        "roundOff": {
+          "type": "number",
+          "description": "Optional round-off adjustment (-10.00 to +10.00) applied to subtotal."
+        },
+        "roundOffMode": {
+          "type": "string",
+          "enum": ["auto", "up", "manual", "none"],
+          "description": "Optional rounding mode: auto (nearest rupee), up (round plus), manual, or none."
+        },
         "totalValue": {
           "type": "number",
-          "description": "Total purchase value (taxableValue + cgst + sgst + igst)."
+          "description": "Total purchase value (taxableValue + cgst + sgst + igst + roundOff)."
         },
         "paymentStatus": {
           "type": "string",

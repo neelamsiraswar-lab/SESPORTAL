@@ -245,6 +245,8 @@ service cloud.firestore {
         'cgst',
         'sgst',
         'igst',
+        'roundOff',
+        'roundOffMode',
         'totalValue',
         'paymentStatus',
         'paidAmount',
@@ -266,8 +268,10 @@ service cloud.firestore {
       isValidMoney(data.cgst, 10000000000) &&
       isValidMoney(data.sgst, 10000000000) &&
       isValidMoney(data.igst, 10000000000) &&
+      (!('roundOff' in data) || ((data.roundOff is int || data.roundOff is float) && data.roundOff >= -10 && data.roundOff <= 10)) &&
+      (!('roundOffMode' in data) || (data.roundOffMode is string && data.roundOffMode in ['auto', 'up', 'manual', 'none'])) &&
       isValidMoney(data.totalValue, 40000000000) &&
-      math.abs(data.totalValue - (data.taxableValue + data.cgst + data.sgst + data.igst)) <= 0.02 &&
+      math.abs(data.totalValue - (data.taxableValue + data.cgst + data.sgst + data.igst + data.get('roundOff', 0))) <= 0.02 &&
       data.paymentStatus is string && data.paymentStatus in ['pending', 'partial', 'paid'] &&
       isValidMoney(data.paidAmount, 40000000000) &&
       isValidMoney(data.remainingAmount, 40000000000) &&
@@ -573,6 +577,8 @@ service cloud.firestore {
           'cgst',
           'sgst',
           'igst',
+          'roundOff',
+          'roundOffMode',
           'totalValue',
           'paymentStatus',
           'paidAmount',
