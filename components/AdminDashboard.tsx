@@ -79,6 +79,7 @@ import {
 } from '@/lib/registrationSchema';
 import { AdminBusinessDetailsSection } from '@/components/AdminBusinessDetailsSection';
 import { AdminGstReturnSection } from '@/components/AdminGstReturnSection';
+import { AdminOverviewDashboard } from '@/components/AdminOverviewDashboard';
 import {
   BUSINESS_DETAILS_COLLECTION,
   BUSINESS_DETAILS_DOC_ID,
@@ -131,7 +132,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
 
   // Admin workspace section & collapsible sidebar state
-  const [section, setSection] = useState<AdminSection>('registrations');
+  const [section, setSection] = useState<AdminSection>('dashboard');
   const purchasesRef = useRef<AdminPurchasesSectionHandle | null>(null);
   const suppliersRef = useRef<AdminSuppliersSectionHandle | null>(null);
   const [suppliersCount, setSuppliersCount] = useState(0);
@@ -1581,6 +1582,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   }
 
   const sectionMeta: Record<AdminSection, { breadcrumb: string; title: string }> = {
+    dashboard: { breadcrumb: 'Dashboard', title: 'Overview Dashboard' },
     registrations: { breadcrumb: 'Sale Invoice', title: 'Sale Invoice' },
     branches: { breadcrumb: 'Branch Codes', title: 'Branch Code Management' },
     purchases: { breadcrumb: 'Purchase Invoice', title: 'Purchase Invoice' },
@@ -1652,7 +1654,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
                 <Plus className="w-3.5 h-3.5" />
                 Add Supplier
               </button>
-            ) : section === 'gst_return' || section === 'business_details' ? null : (
+            ) : section === 'dashboard' || section === 'gst_return' || section === 'business_details' ? null : (
               <button
                 type="button"
                 onClick={onNavigateRegister}
@@ -1665,7 +1667,16 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           </div>
         </div>
 
-      {section === 'registrations' ? (
+      {section === 'dashboard' ? (
+        <AdminOverviewDashboard
+          adminToken={adminToken}
+          salesRecords={records}
+          salesLoaded={hasLoaded}
+          onUnauthorized={logoutAdmin}
+          onRefreshSales={fetchRegistrations}
+          onNavigateSection={(next) => setSection(next)}
+        />
+      ) : section === 'registrations' ? (
         <>
           {regImportFeedback && (
             <div

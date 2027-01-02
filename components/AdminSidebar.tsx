@@ -6,6 +6,7 @@ import {
   FilePlus2,
   FileSpreadsheet,
   Landmark,
+  LayoutDashboard,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -19,6 +20,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 
 export type AdminSidebarSection =
+  | 'dashboard'
   | 'registrations'
   | 'branches'
   | 'purchases'
@@ -79,6 +81,11 @@ export function AdminSidebar({
   }, [mobileOpen, onCloseMobile]);
 
   const navItems: NavEntry[] = [
+    {
+      id: 'dashboard',
+      label: 'Dashboard',
+      icon: LayoutDashboard,
+    },
     {
       id: 'registrations',
       label: 'Sale Invoice',
