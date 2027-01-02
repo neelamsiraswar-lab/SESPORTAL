@@ -405,6 +405,67 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // Expense Validation Blueprint
+    // -------------------------------------------------------------------------
+    function isValidExpense(data) {
+      return data.keys().hasAll([
+        'title',
+        'category',
+        'expenseDate',
+        'amount',
+        'paymentMode',
+        'district',
+        'branchCode',
+        'referenceNo',
+        'description',
+        'submittedByUsername',
+        'submittedByName',
+        'status',
+        'reviewedBy',
+        'reviewNote',
+        'reviewedAt',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title',
+        'category',
+        'expenseDate',
+        'amount',
+        'paymentMode',
+        'district',
+        'branchCode',
+        'referenceNo',
+        'description',
+        'submittedByUsername',
+        'submittedByName',
+        'status',
+        'reviewedBy',
+        'reviewNote',
+        'reviewedAt',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 150 &&
+      data.category is string && data.category in ['travel', 'fuel', 'office', 'utility', 'repair', 'food', 'accommodation', 'other'] &&
+      data.expenseDate is string && data.expenseDate.size() == 10 && data.expenseDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000000 &&
+      data.paymentMode is string && data.paymentMode in ['cash', 'upi', 'bank', 'card', 'other'] &&
+      data.district is string && data.district.size() <= 100 && data.district.matches('^[a-zA-Z0-9\\s\\-.,/&()]*$') &&
+      data.branchCode is string && data.branchCode.size() <= 32 && data.branchCode.matches('^[a-zA-Z0-9\\-/]*$') &&
+      data.referenceNo is string && data.referenceNo.size() <= 64 &&
+      data.description is string && data.description.size() <= 500 &&
+      data.submittedByUsername is string && data.submittedByUsername.size() >= 1 && data.submittedByUsername.size() <= 64 && data.submittedByUsername.matches('^[a-zA-Z0-9_.\\-]+$') &&
+      data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 120 &&
+      data.status is string && data.status in ['pending', 'approved', 'rejected'] &&
+      data.reviewedBy is string && data.reviewedBy.size() <= 64 && data.reviewedBy.matches('^[a-zA-Z0-9_.\\-]*$') &&
+      data.reviewNote is string && data.reviewNote.size() <= 300 &&
+      data.reviewedAt is string && data.reviewedAt.size() <= 10 && data.reviewedAt.matches('^(\\d{4}-\\d{2}-\\d{2})?$') &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
     // Collection: /registrations/{registrationId}
     // -------------------------------------------------------------------------
     match /registrations/{registrationId} {
@@ -666,6 +727,49 @@ service cloud.firestore {
         ]);
 
       allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /expenses/{expenseId} (User Expenses & Admin Approval)
+    // -------------------------------------------------------------------------
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId);
+
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+
+      allow create: if isValidId(expenseId) &&
+        isValidExpense(incoming()) &&
+        incoming().status == 'pending' &&
+        incoming().reviewedBy == '' &&
+        incoming().reviewNote == '' &&
+        incoming().reviewedAt == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(expenseId) &&
+        isValidExpense(incoming()) &&
+        incoming().submittedByUsername == existing().submittedByUsername &&
+        incoming().submittedByName == existing().submittedByName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'category',
+          'expenseDate',
+          'amount',
+          'paymentMode',
+          'district',
+          'branchCode',
+          'referenceNo',
+          'description',
+          'status',
+          'reviewedBy',
+          'reviewNote',
+          'reviewedAt',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(expenseId);
     }
   }
 }

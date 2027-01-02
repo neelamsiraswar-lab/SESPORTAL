@@ -6,20 +6,36 @@ import { TopBar, type ActiveTab } from '@/components/TopBar';
 import { useAdminAuth } from '@/components/AdminAuthProvider';
 import { LoginPortal } from '@/components/LoginPortal';
 import { RegistrationForm } from '@/components/RegistrationForm';
-import { UserDashboard } from '@/components/UserDashboard';
+import { UserDashboard, type UserDashboardTab } from '@/components/UserDashboard';
 import { AdminDashboard } from '@/components/AdminDashboard';
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('login');
+  const [userSection, setUserSection] = useState<UserDashboardTab>('registrations');
   const { isAuthenticated, isUserAuthenticated } = useAdminAuth();
 
   const isSignedIn = isUserAuthenticated || isAuthenticated;
   const effectiveTab: ActiveTab =
     !isSignedIn && activeTab === 'register' ? 'login' : activeTab;
 
+  const handleTabChange = (next: ActiveTab) => {
+    if (next === 'user') {
+      setUserSection('registrations');
+    }
+    setActiveTab(next);
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
-      <TopBar activeTab={effectiveTab} onTabChange={setActiveTab} />
+      <TopBar
+        activeTab={effectiveTab}
+        onTabChange={handleTabChange}
+        userExpensesActive={userSection === 'expenses'}
+        onOpenUserExpenses={() => {
+          setUserSection('expenses');
+          setActiveTab('user');
+        }}
+      />
 
       <main className="flex-1">
         <AnimatePresence mode="wait">
@@ -48,6 +64,8 @@ export default function HomePage() {
             {effectiveTab === 'user' && (
               <UserDashboard
                 onNavigateRegister={() => setActiveTab('register')}
+                activeSection={userSection}
+                onSectionChange={setUserSection}
               />
             )}
             {effectiveTab === 'admin' && (

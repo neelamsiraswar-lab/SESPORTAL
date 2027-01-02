@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ses-portal-v4';
+const CACHE_NAME = 'ses-portal-v5';
 const OFFLINE_URL = '/offline.html';
 const PRECACHE_URLS = [
   OFFLINE_URL,

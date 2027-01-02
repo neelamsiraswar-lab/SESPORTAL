@@ -15,6 +15,7 @@ import {
   ShoppingBag,
   Store,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -25,6 +26,7 @@ export type AdminSidebarSection =
   | 'branches'
   | 'purchases'
   | 'suppliers'
+  | 'expenses'
   | 'gst_return'
   | 'business_details'
   | 'users';
@@ -44,6 +46,7 @@ interface AdminSidebarProps {
   registrationsCount: number;
   branchesCount: number;
   suppliersCount?: number;
+  pendingExpensesCount?: number;
   usersCount: number;
   onSelectSection: (section: AdminSidebarSection) => void;
   onToggleCollapse: () => void;
@@ -51,6 +54,7 @@ interface AdminSidebarProps {
   onAddInvoice: () => void;
   onAddPurchase?: () => void;
   onAddSupplier?: () => void;
+  onAddExpense?: () => void;
   onLockDashboard: () => void;
 }
 
@@ -62,6 +66,7 @@ export function AdminSidebar({
   registrationsCount,
   branchesCount,
   suppliersCount = 0,
+  pendingExpensesCount = 0,
   usersCount,
   onSelectSection,
   onToggleCollapse,
@@ -69,6 +74,7 @@ export function AdminSidebar({
   onAddInvoice,
   onAddPurchase,
   onAddSupplier,
+  onAddExpense,
   onLockDashboard,
 }: AdminSidebarProps) {
   useEffect(() => {
@@ -108,6 +114,12 @@ export function AdminSidebar({
       label: 'Suppliers',
       icon: Store,
       count: suppliersCount > 0 ? suppliersCount : undefined,
+    },
+    {
+      id: 'expenses',
+      label: 'Expenses',
+      icon: Wallet,
+      count: pendingExpensesCount > 0 ? pendingExpensesCount : undefined,
     },
     {
       id: 'gst_return',
@@ -261,6 +273,22 @@ export function AdminSidebar({
             >
               <Plus className="w-[18px] h-[18px] text-blue-700 shrink-0" />
               {!isCompact && <span className="truncate">Add Supplier</span>}
+            </button>
+          ) : activeSection === 'expenses' && onAddExpense ? (
+            <button
+              type="button"
+              onClick={() => {
+                onAddExpense();
+                if (closeOnAction) onCloseMobile();
+              }}
+              title={isCompact ? 'Add Expense' : undefined}
+              aria-label="Add Expense"
+              className={`w-full flex items-center rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                isCompact ? 'justify-center p-2.5' : 'gap-2.5 px-2.5 py-2.5'
+              }`}
+            >
+              <Plus className="w-[18px] h-[18px] text-blue-700 shrink-0" />
+              {!isCompact && <span className="truncate">Add Expense</span>}
             </button>
           ) : (
             <button

@@ -47,6 +47,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
@@ -94,6 +95,11 @@ import {
   AdminSuppliersSection,
   type AdminSuppliersSectionHandle,
 } from '@/components/AdminSuppliersSection';
+import {
+  AdminExpensesSection,
+  type AdminExpensesSectionHandle,
+} from '@/components/AdminExpensesSection';
+import { EXPENSES_COLLECTION } from '@/lib/expenseSchema';
 import { AdminSidebar, type AdminSidebarSection } from '@/components/AdminSidebar';
 import { BillSettlementModal, type SettlementPatch } from '@/components/BillSettlementModal';
 import { RegistrationImportModal } from '@/components/RegistrationImportModal';
@@ -135,7 +141,9 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
   const [section, setSection] = useState<AdminSection>('dashboard');
   const purchasesRef = useRef<AdminPurchasesSectionHandle | null>(null);
   const suppliersRef = useRef<AdminSuppliersSectionHandle | null>(null);
+  const expensesRef = useRef<AdminExpensesSectionHandle | null>(null);
   const [suppliersCount, setSuppliersCount] = useState(0);
+  const [pendingExpensesCount, setPendingExpensesCount] = useState(0);
   const sidebarListenersRef = useRef(new Set<() => void>());
   const subscribeSidebar = useCallback((listener: () => void) => {
     const listeners = sidebarListenersRef.current;
@@ -417,6 +425,32 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           );
         } catch {
           // Non-fatal on initial load; section will still allow manual retry/save
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, adminToken]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !adminToken) return;
+    let active = true;
+    const pendingExpensesQuery = query(
+      collection(db, EXPENSES_COLLECTION),
+      where('status', '==', 'pending'),
+      limit(200)
+    );
+    getDocs(pendingExpensesQuery)
+      .then((snap) => {
+        if (!active) return;
+        setPendingExpensesCount(snap.size);
+      })
+      .catch((err) => {
+        if (!active) return;
+        try {
+          handleFirestoreError(err, OperationType.LIST, EXPENSES_COLLECTION);
+        } catch {
+          // Non-fatal on initial load; Expenses section will allow retry
         }
       });
     return () => {
@@ -1587,6 +1621,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
     branches: { breadcrumb: 'Branch Codes', title: 'Branch Code Management' },
     purchases: { breadcrumb: 'Purchase Invoice', title: 'Purchase Invoice' },
     suppliers: { breadcrumb: 'Suppliers', title: 'Suppliers Directory' },
+    expenses: { breadcrumb: 'Expenses', title: 'Expenses & Approvals' },
     gst_return: { breadcrumb: 'GST Return', title: 'GST Return Filing' },
     business_details: { breadcrumb: 'Business Details', title: 'Business Details' },
     users: { breadcrumb: 'User Management', title: 'User Management' },
@@ -1603,6 +1638,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         registrationsCount={records.length}
         branchesCount={branches.length}
         suppliersCount={suppliersCount}
+        pendingExpensesCount={pendingExpensesCount}
         usersCount={users.length}
         onSelectSection={(next) => setSection(next)}
         onToggleCollapse={handleToggleSidebarCollapse}
@@ -1610,6 +1646,7 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
         onAddInvoice={onNavigateRegister}
         onAddPurchase={() => purchasesRef.current?.openAddModal()}
         onAddSupplier={() => suppliersRef.current?.openAddModal()}
+        onAddExpense={() => expensesRef.current?.openAddModal()}
         onLockDashboard={logoutAdmin}
       />
 
@@ -1653,6 +1690,15 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Supplier
+              </button>
+            ) : section === 'expenses' ? (
+              <button
+                type="button"
+                onClick={() => expensesRef.current?.openAddModal()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Expense
               </button>
             ) : section === 'dashboard' || section === 'gst_return' || section === 'business_details' ? null : (
               <button
@@ -2509,6 +2555,14 @@ export function AdminDashboard({ onNavigateRegister }: AdminDashboardProps) {
           adminUsername={adminUsername || 'admin'}
           onUnauthorized={logoutAdmin}
           onCountChange={setSuppliersCount}
+        />
+      ) : section === 'expenses' ? (
+        <AdminExpensesSection
+          ref={expensesRef}
+          adminToken={adminToken}
+          adminUsername={adminUsername || 'admin'}
+          onUnauthorized={logoutAdmin}
+          onPendingCountChange={setPendingExpensesCount}
         />
       ) : section === 'gst_return' ? (
         <AdminGstReturnSection

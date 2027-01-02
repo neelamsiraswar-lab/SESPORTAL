@@ -737,6 +737,126 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "User-submitted expense entry with Admin review and approval workflow.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150,
+          "description": "Short summary or title of the expense."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["travel", "fuel", "office", "utility", "repair", "food", "accommodation", "other"],
+          "description": "Expense category."
+        },
+        "expenseDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Date the expense was incurred in YYYY-MM-DD format."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Expense amount in INR (> 0 and <= 100000000)."
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["cash", "upi", "bank", "card", "other"],
+          "description": "Mode of payment used for the expense."
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9\\s\\-.,/&()]*$",
+          "description": "Optional district where the expense occurred."
+        },
+        "branchCode": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9\\-/]*$",
+          "description": "Optional branch code associated with the expense."
+        },
+        "referenceNo": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional receipt, bill, or transaction reference number."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional notes or justification for the expense."
+        },
+        "submittedByUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$",
+          "description": "Username of the user who submitted the expense."
+        },
+        "submittedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the submitter."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Admin approval status of the expense."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.\\-]*$",
+          "description": "Admin username who last reviewed the expense."
+        },
+        "reviewNote": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional approval or rejection remark from Admin."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+          "description": "Date of admin review in YYYY-MM-DD format, or empty string if unreviewed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the expense was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the expense was last updated."
+        }
+      },
+      "required": [
+        "title",
+        "category",
+        "expenseDate",
+        "amount",
+        "paymentMode",
+        "district",
+        "branchCode",
+        "referenceNo",
+        "description",
+        "submittedByUsername",
+        "submittedByName",
+        "status",
+        "reviewedBy",
+        "reviewNote",
+        "reviewedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -787,6 +907,12 @@
         "$ref": "#/entities/BusinessDetails"
       },
       "description": "Singleton business profile (doc ID 'primary') linked with GST Profile settings."
+    },
+    "/expenses/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/Expense"
+      },
+      "description": "Stores user-submitted expenses with Admin approval status and review notes."
     }
   }
 }

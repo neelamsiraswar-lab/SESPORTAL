@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Search,
   UserCheck,
+  Wallet,
 } from 'lucide-react';
 import {
   collection,
@@ -37,13 +38,22 @@ import {
 import { BillSettlementModal } from '@/components/BillSettlementModal';
 import { RegistrationModal } from '@/components/RegistrationModal';
 import { TablePagination } from '@/components/TablePagination';
+import { UserExpensesPanel } from '@/components/UserExpensesPanel';
 import { useAsyncError } from '@/hooks/use-async-error';
+
+export type UserDashboardTab = 'registrations' | 'expenses';
 
 interface UserDashboardProps {
   onNavigateRegister: () => void;
+  activeSection?: UserDashboardTab;
+  onSectionChange?: (section: UserDashboardTab) => void;
 }
 
-export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
+export function UserDashboard({
+  onNavigateRegister,
+  activeSection,
+  onSectionChange,
+}: UserDashboardProps) {
   const {
     userToken,
     currentUser,
@@ -74,6 +84,32 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
     mode: 'view' | 'edit';
   } | null>(null);
   const [settlementTarget, setSettlementTarget] = useState<RegistrationRecord | null>(null);
+  const [internalTab, setInternalTab] = useState<UserDashboardTab>('registrations');
+  const [expenseCounts, setExpenseCounts] = useState<{ total: number; pending: number }>({
+    total: 0,
+    pending: 0,
+  });
+
+  const currentTab: UserDashboardTab = activeSection ?? internalTab;
+  const handleSelectTab = useCallback(
+    (next: UserDashboardTab) => {
+      if (onSectionChange) {
+        onSectionChange(next);
+      } else {
+        setInternalTab(next);
+      }
+    },
+    [onSectionChange]
+  );
+
+  const handleExpenseSummaryChange = useCallback(
+    (next: { total: number; pending: number }) => {
+      setExpenseCounts((prev) =>
+        prev.total === next.total && prev.pending === next.pending ? prev : next
+      );
+    },
+    []
+  );
 
   const username = currentUser?.username ?? null;
   const loading = refreshing || (isUserAuthenticated && Boolean(username) && !hasLoaded);
@@ -351,42 +387,46 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
             {currentUser.branchCode ? ` · ${currentUser.branchCode}` : ''}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            My Submitted Registrations
+            {currentTab === 'expenses' ? 'My Expenses' : 'My Submitted Registrations'}
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => void fetchUserSubmissions()}
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              exportRegistrationsToCsv(
-                filteredRecords,
-                `ses-portal-${currentUser.username}`
-              )
-            }
-            disabled={filteredRecords.length === 0}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={onNavigateRegister}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <FilePlus2 className="w-3.5 h-3.5" />
-            Add Invoice
-          </button>
+          {currentTab === 'registrations' && (
+            <>
+              <button
+                type="button"
+                onClick={() => void fetchUserSubmissions()}
+                disabled={loading}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  exportRegistrationsToCsv(
+                    filteredRecords,
+                    `ses-portal-${currentUser.username}`
+                  )
+                }
+                disabled={filteredRecords.length === 0}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={onNavigateRegister}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FilePlus2 className="w-3.5 h-3.5" />
+                Add Invoice
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={logoutUser}
@@ -398,6 +438,70 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
         </div>
       </div>
 
+      {/* Section Switcher */}
+      <div
+        role="tablist"
+        aria-label="User dashboard sections"
+        className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={currentTab === 'registrations'}
+          onClick={() => handleSelectTab('registrations')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            currentTab === 'registrations'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <FilePlus2 className="w-3.5 h-3.5" />
+          My Registrations
+          {records.length > 0 && (
+            <span className="font-mono tabular-nums text-[11px] text-slate-500">
+              {records.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={currentTab === 'expenses'}
+          onClick={() => handleSelectTab('expenses')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            currentTab === 'expenses'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Wallet className="w-3.5 h-3.5" />
+          My Expenses
+          {expenseCounts.total > 0 && (
+            <span
+              className={`font-mono tabular-nums text-[11px] ${
+                expenseCounts.pending > 0 ? 'text-amber-700 font-semibold' : 'text-slate-500'
+              }`}
+            >
+              {expenseCounts.pending > 0
+                ? `${expenseCounts.pending} pending`
+                : expenseCounts.total}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {currentTab === 'expenses' ? (
+        <UserExpensesPanel
+          userToken={userToken}
+          username={currentUser.username}
+          displayName={currentUser.displayName}
+          defaultDistrict={currentUser.district || ''}
+          defaultBranchCode={currentUser.branchCode || ''}
+          onUnauthorized={logoutUser}
+          onSummaryChange={handleExpenseSummaryChange}
+        />
+      ) : (
+        <>
       {/* KPI Strip */}
       <section
         aria-label="User summary metrics"
@@ -729,6 +833,8 @@ export function UserDashboard({ onNavigateRegister }: UserDashboardProps) {
           onClose={() => setSettlementTarget(null)}
           onSettled={() => {}}
         />
+      )}
+        </>
       )}
     </div>
   );

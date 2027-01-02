@@ -10,9 +10,16 @@ export type ActiveTab = 'login' | 'register' | 'user' | 'admin';
 interface TopBarProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
+  userExpensesActive?: boolean;
+  onOpenUserExpenses?: () => void;
 }
 
-export function TopBar({ activeTab, onTabChange }: TopBarProps) {
+export function TopBar({
+  activeTab,
+  onTabChange,
+  userExpensesActive = false,
+  onOpenUserExpenses,
+}: TopBarProps) {
   const {
     isAuthenticated,
     adminUsername,
@@ -57,6 +64,19 @@ export function TopBar({ activeTab, onTabChange }: TopBarProps) {
             >
               Add Invoice
             </button>
+            {isUserAuthenticated && onOpenUserExpenses && (
+              <button
+                type="button"
+                onClick={onOpenUserExpenses}
+                className={`py-5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+                  activeTab === 'user' && userExpensesActive
+                    ? 'border-blue-700 text-slate-900'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                My Expenses
+              </button>
+            )}
           </nav>
         )}
 
